@@ -46,13 +46,14 @@ class FloatingAssistantService : Service() {
     private var breakSeconds = 0
     private var reminderShown = false
     private var lastInteraction = System.currentTimeMillis()
+    private var petMood = "idle"
     private var receiverRegistered = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; bubble?.setMood("sleep") }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; bubble?.setMood("idle") }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; setPetMood("sleep") }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; setPetMood("idle") }
             }
         }
     }
@@ -62,18 +63,24 @@ class FloatingAssistantService : Service() {
             if (screenOn) {
                 if (breakSeconds > 0) {
                     breakSeconds--
-                    bubble?.setMood("sleep")
+                    setPetMood("sleep")
                     if (breakSeconds == 0) {
                         activeSeconds = 0
                         reminderShown = false
-                        bubble?.setMood("happy")
+                        setPetMood("happy")
                         showMessage("Ура, ты отдохнул! Давай продолжим 😊", 4500L)
                     }
                 } else {
                     activeSeconds++
                     val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
                     if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
-                    if (activeSeconds >= limit * 2) bubble?.setMood("tired")
+                    val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
+                    when {
+                        idleFor >= 120 -> setPetMood("sleep")
+                        idleFor >= 60 -> setPetMood("sleepy")
+                        idleFor == 40 || idleFor == 41 -> setPetMood("yawn")
+                        idleFor >= 5 -> setPetMood("idle")
+                    }
                 }
             }
             handler.postDelayed(this, 1000L)
@@ -129,7 +136,7 @@ class FloatingAssistantService : Service() {
                         downX = event.rawX; downY = event.rawY
                         startX = params.x; startY = params.y
                         lastInteraction = System.currentTimeMillis()
-                        setMood("happy")
+                        setPetMood("happy")
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -143,7 +150,7 @@ class FloatingAssistantService : Service() {
                         if (abs(event.rawX - downX) < 8 && abs(event.rawY - downY) < 8) {
                             jump()
                             toggleHint()
-                        } else setMood("idle")
+                        } else setPetMood("idle")
                         true
                     }
                     else -> true
@@ -160,9 +167,15 @@ class FloatingAssistantService : Service() {
         ).apply { duration = 2400; repeatCount = ObjectAnimator.INFINITE; interpolator = AccelerateDecelerateInterpolator(); start() }
     }
 
+    private fun setPetMood(value: String) {
+        if (petMood == value) return
+        petMood = value
+        bubble?.setMood(value)
+    }
+
     private fun jump() {
         val pet = bubble ?: return
-        pet.setMood("happy")
+        setPetMood("happy")
         ObjectAnimator.ofFloat(pet, View.TRANSLATION_Y, 0f, -34f, 0f).apply {
             duration = 520L
             interpolator = AccelerateDecelerateInterpolator()
@@ -195,11 +208,11 @@ class FloatingAssistantService : Service() {
 
     private fun showBreakPrompt() {
         reminderShown = true
-        bubble?.setMood("tired")
+        setPetMood("tired")
         showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, когда закончишь.", 0L) {
             removeHint()
             breakSeconds = 5 * 60
-            bubble?.setMood("sleep")
+            setPetMood("sleep")
             handler.removeCallbacks(wanderTask)
         }
     }
