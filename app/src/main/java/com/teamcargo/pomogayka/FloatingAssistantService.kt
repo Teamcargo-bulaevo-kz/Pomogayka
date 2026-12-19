@@ -1,6 +1,10 @@
 package com.teamcargo.pomogayka
 
 import android.app.Service
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -29,8 +33,17 @@ class FloatingAssistantService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        startAsForeground()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showBubble()
+    }
+
+    private fun startAsForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("pomogayka", "Помогайка", NotificationManager.IMPORTANCE_MIN))
+        val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka") else Notification.Builder(this)
+        startForeground(1, notification.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Помогайка активна").setContentText("Нажми на плавающий значок, чтобы открыть подсказку").setContentIntent(openApp).setOngoing(true).build())
     }
 
     private fun showBubble() {
