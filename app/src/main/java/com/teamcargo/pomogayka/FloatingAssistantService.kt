@@ -55,6 +55,8 @@ class FloatingAssistantService : Service() {
     private var lastInteraction = System.currentTimeMillis()
     private var petMood = "idle"
     private var receiverRegistered = false
+    private var petW = 88
+    private var petH = 88
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -148,7 +150,9 @@ class FloatingAssistantService : Service() {
         if (bubble != null) return
         val pet = getSharedPreferences("pet_prefs", MODE_PRIVATE).getString("pet", "fox") ?: "fox"
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        params = WindowManager.LayoutParams(88, 88, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
+        petW = (resources.displayMetrics.density * 96).toInt()
+        petH = (petW * PetAvatarView.HEIGHT_RATIO).toInt()
+        params = WindowManager.LayoutParams(petW, petH, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
             y = 260
@@ -173,16 +177,24 @@ class FloatingAssistantService : Service() {
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val metrics = resources.displayMetrics
-                        dragTargetX = (startX + event.rawX - downX).coerceIn(0f, (metrics.widthPixels - 88).coerceAtLeast(0).toFloat())
-                        dragTargetY = (startY + event.rawY - downY).coerceIn(0f, (metrics.heightPixels - 120).coerceAtLeast(0).toFloat())
+                        dragTargetX = (startX + event.rawX - downX).coerceIn(0f, (metrics.widthPixels - petW).coerceAtLeast(0).toFloat())
+                        dragTargetY = (startY + event.rawY - downY).coerceIn(0f, (metrics.heightPixels - petH).coerceAtLeast(0).toFloat())
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         isDragging = false
                         if (abs(event.rawX - downX) < 8 && abs(event.rawY - downY) < 8) {
-                            setPetMood("play")
-                            jump()
-                            handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
+                            val sprite = (view as? PetAvatarView)?.selfAnimated == true
+                            if (sprite) {
+                                // по тапу — случайная реакция: прыжок, привет, игра или разворот
+                                setPetMood("happy")
+                                (view as PetAvatarView).play(listOf("jump", "wave", "stretch", "spin").random())
+                                handler.postDelayed({ if (petMood == "happy") setPetMood("idle") }, 1600L)
+                            } else {
+                                setPetMood("play")
+                                jump()
+                                handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
+                            }
                             toggleHint()
                         } else {
                             setPetMood("idle")
@@ -222,6 +234,7 @@ class FloatingAssistantService : Service() {
                     params.y += (dy * follow).toInt().let { if (it == 0 && abs(dy) > 1f) if (dy > 0) 1 else -1 else it }
                     val velocityX = params.x - oldX
                     pet.rotation = (velocityX * 1.15f).coerceIn(-12f, 12f)
+                    if (abs(velocityX) > 3) pet.face(velocityX.toFloat())
                     pet.translationY = -((distance * 0.035f).coerceIn(0f, 9f))
                     try {
                         windowManager.updateViewLayout(pet, params)
@@ -248,6 +261,12 @@ class FloatingAssistantService : Service() {
     private fun startIdleAnimation() {
         val pet = bubble ?: return
         animator?.cancel()
+        if (pet.selfAnimated) {
+            // спрайтовый персонаж дышит и покачивается сам
+            animator = null
+            pet.scaleX = 1f; pet.scaleY = 1f; pet.rotation = 0f
+            return
+        }
         animator = ObjectAnimator.ofPropertyValuesHolder(
             pet,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.06f, 1f),
@@ -270,6 +289,7 @@ class FloatingAssistantService : Service() {
     private fun jump() {
         val pet = bubble ?: return
         setPetMood("happy")
+        if (pet.selfAnimated) { pet.play("jump"); return }
         ObjectAnimator.ofFloat(pet, View.TRANSLATION_Y, 0f, -34f, 0f).apply {
             duration = 520L
             interpolator = AccelerateDecelerateInterpolator()
@@ -278,18 +298,31 @@ class FloatingAssistantService : Service() {
     }
 
     private fun wander() {
-        if (bubble == null || !::params.isInitialized || !screenOn || breakSeconds > 0) return
+        if (bubble == null || !::params.isInitialized || !screenOn || breakSeconds > 0 || isDragging) return
+        if (petMood == "sleep" || petMood == "sleepy" || petMood == "tired") return
         val metrics = resources.displayMetrics
-        val maxX = (metrics.widthPixels - 100).coerceAtLeast(24)
-        val maxY = (metrics.heightPixels - 190).coerceAtLeast(180)
+        val maxX = (metrics.widthPixels - petW - 12).coerceAtLeast(24)
+        val maxY = (metrics.heightPixels - petH - 100).coerceAtLeast(180)
         val fromX = params.x
         val fromY = params.y
-        val toX = (fromX + Random.nextInt(-100, 101)).coerceIn(16, maxX)
+        val pet = bubble!!
+        val sprite = pet.selfAnimated
+        // спрайтовый лисёнок пробегает подальше, векторные — как раньше
+        val toX = (fromX + if (sprite) Random.nextInt(-260, 261) else Random.nextInt(-100, 101)).coerceIn(16, maxX)
         val toY = (fromY + Random.nextInt(-65, 66)).coerceIn(120, maxY)
         moveAnimator?.cancel()
+        if (sprite && abs(toX - fromX) < 30) {
+            // стоим на месте — иногда просто играемся или оглядываемся
+            pet.play(listOf("stretch", "spin", "wave").random())
+            return
+        }
+        if (sprite) pet.startRun((toX - fromX).toFloat())
         moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2600L
-            interpolator = AccelerateDecelerateInterpolator()
+            duration = if (sprite) (abs(toX - fromX) * 7L).coerceIn(900L, 2600L) else 2600L
+            interpolator = if (sprite) android.view.animation.LinearInterpolator() else AccelerateDecelerateInterpolator()
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { pet.stopRun() }
+            })
             addUpdateListener { value ->
                 val f = value.animatedValue as Float
                 params.x = (fromX + (toX - fromX) * f).toInt()
@@ -318,7 +351,7 @@ class FloatingAssistantService : Service() {
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = (params.x + 92).coerceAtMost(resources.displayMetrics.widthPixels - 260); y = params.y }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = (params.x + petW + 4).coerceAtMost(resources.displayMetrics.widthPixels - 260); y = params.y }
         hint = TextView(this).apply {
             text = message
             textSize = 14f
