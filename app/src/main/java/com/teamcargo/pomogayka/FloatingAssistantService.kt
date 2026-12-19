@@ -70,18 +70,19 @@ class FloatingAssistantService : Service() {
 
     private val timerTask = object : Runnable {
         override fun run() {
-            if (screenOn && screenUnlocked) {
-                if (breakSeconds > 0) {
-                    breakSeconds--
-                    setPetMood("sleep")
-                    if (breakSeconds == 0) {
-                        activeSeconds = 0
-                        reminderShown = false
+            if (breakSeconds > 0) {
+                breakSeconds--
+                setPetMood("sleep")
+                if (breakSeconds == 0) {
+                    activeSeconds = 0
+                    reminderShown = false
+                    if (screenOn && screenUnlocked) {
                         setPetMood("happy")
                         showMessage("Ура, ты отдохнул! Давай продолжим 😊", 4500L)
                         handler.postDelayed(wanderTask, 2500L)
                     }
-                } else {
+                }
+            } else if (screenOn && screenUnlocked) {
                     activeSeconds++
                     val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
                     if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
