@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
 import android.view.View
+import com.teamcargo.pomogayka.rig.FoxRig
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -43,6 +44,26 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     private val tm = Matrix()
     private val cm = ColorMatrix()
     private var mood = "idle"
+
+    // ---------- риг: сидячие позы рисуются деформацией сеток (дыхание, мимика, взгляд, уши, хвост) ----------
+    private val rigCanvas: AndroidRigCanvas? = if (pet == "fox") AndroidRigCanvas(resources).takeIf { it.ready } else null
+    private val rig = FoxRig()
+    private val rigFrames = mapOf("idle" to "neutral", "blink" to "content", "happy" to "happy", "sad" to "sad", "yawn" to "neutral")
+    private val mRig = Matrix()
+    private val mInv = Matrix()
+    private val pt = FloatArray(2)
+    private var rigExpr = ""
+    /** Выражение лица от мозга (neutral, happy, content, curious, sad, sleepy, surprised, annoyed, excited); null — по позе. */
+    var expression: String? = null
+    private var lookView: FloatArray? = null
+
+    /** Смотреть на точку в координатах этого вида; null — смотрит сам по себе. */
+    fun lookAt(vx: Float, vy: Float) { lookView = floatArrayOf(vx, vy) }
+    fun lookAway() { lookView = null }
+    /** Смотреть прямо на пользователя. */
+    fun lookAtUser() { lookView = floatArrayOf(Float.NaN, Float.NaN) }
+    /** Разовое движение рига: yawn, shake, startle, flick, blink, step. */
+    fun rigImpulse(name: String) { rig.impulse(name) }
 
     /** Спрайтовый ли персонаж (управляется [FoxBrain]). */
     val selfAnimated: Boolean get() = frames.isNotEmpty()
@@ -115,6 +136,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Сменить позу с плавным перетеканием за [fade] мс. */
     fun setFrame(name: String, fade: Long = 200L) {
         if (name == frame || !frames.containsKey(name)) return
+        if (name == "yawn" && rigCanvas != null) rig.impulse("yawn")
         prevFrame = frame
         frame = name
         fadeMs = fade
@@ -210,6 +232,17 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val flip = currentFlip()
         val edge = 1f - abs(flip)
 
+        // риг живёт всегда, даже когда показан кадр, — чтобы переход был без скачка
+        if (rigCanvas != null) {
+            val ex = expression ?: rigFrames[frame] ?: "neutral"
+            if (ex != rigExpr) { rigExpr = ex; rig.setExpression(ex) }
+            rig.eyesOverride = when (eyes) { 1 -> 0.5f; 2 -> 1f; else -> -1f }
+            rig.extraRoll = tilt * 0.7f
+            rig.wagAmpOverride = curWagAmp * 1.1f
+            rig.wagHzOverride = 1000f / wagMs.coerceAtLeast(120L)
+            rig.update(dt)
+        }
+
         // тень
         val sh = (1f - lift * 2.2f).coerceIn(0.35f, 1f)
         val shW = w * 0.30f * sh * max(0.75f, abs(flip))
@@ -252,6 +285,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
 
     private fun drawLayer(canvas: Canvas, name: String, eyeStage: Int, flip: Float, edge: Float,
                           w: Float, ground: Float, bsx: Float, bsy: Float, alpha: Int) {
+        val rc = rigCanvas
+        if (rc != null && rigFrames.containsKey(name)) { drawRig(canvas, rc, flip, edge, w, ground, alpha); return }
         val face = when (eyeStage) {
             1 -> if (frames.containsKey(name + "_b1")) name + "_b1" else name
             2 -> when { frames.containsKey(name + "_b2") -> name + "_b2"; name == "idle" -> "blink"; else -> name }
@@ -277,6 +312,33 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         }
         canvas.drawBitmap(bmp, m, spritePaint)
         spritePaint.alpha = 255
+    }
+
+    private fun drawRig(canvas: Canvas, rc: AndroidRigCanvas, flip: Float, edge: Float, w: Float, ground: Float, alpha: Int) {
+        val size = 400f
+        val scale = w / size
+        val fx = (if (flip >= 0) 1f else -1f) * max(0.10f, abs(flip))
+        mRig.reset()
+        mRig.postTranslate(-size / 2f, -size)
+        mRig.postScale(scale * sx * fx, scale * sy * (1f + 0.04f * edge))
+        mRig.postSkew(0f, 0.10f * edge * (if (turnFrom > 0) 1f else -1f))
+        mRig.postRotate(tilt * 0.3f * (if (flip >= 0) 1f else -1f))
+        mRig.postTranslate(w / 2f, ground - lift * w)
+        // взгляд: точку из координат вида переводим в пространство рига
+        val lv = lookView
+        rig.lookTarget = when {
+            lv == null -> null
+            lv[0].isNaN() -> floatArrayOf(168f, 175f)
+            mRig.invert(mInv) -> { pt[0] = lv[0]; pt[1] = lv[1]; mInv.mapPoints(pt); floatArrayOf(pt[0], pt[1]) }
+            else -> null
+        }
+        val a = alpha.coerceIn(0, 255)
+        val layer = if (a < 255) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), a) else canvas.save()
+        canvas.concat(mRig)
+        rc.canvas = canvas
+        rig.draw(rc)
+        rc.canvas = null
+        canvas.restoreToCount(layer)
     }
 
     private fun drawVector(canvas: Canvas) {

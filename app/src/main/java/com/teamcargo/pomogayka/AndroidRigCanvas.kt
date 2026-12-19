@@ -1,0 +1,73 @@
+package com.teamcargo.pomogayka
+
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import com.teamcargo.pomogayka.rig.RigCanvas
+import com.teamcargo.pomogayka.rig.RigData
+
+/** Отрисовка рига на Android: слои натягиваются на сетки через Canvas.drawBitmapMesh. */
+class AndroidRigCanvas(res: Resources) : RigCanvas {
+    private val bitmaps: List<Bitmap?>
+    private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val path = Path()
+    var canvas: Canvas? = null
+
+    val ready: Boolean
+
+    init {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val ids = mapOf(
+            "tail" to R.drawable.rig_tail, "body" to R.drawable.rig_body,
+            "ear_l" to R.drawable.rig_ear_l, "ear_r" to R.drawable.rig_ear_r,
+            "head" to R.drawable.rig_head, "eye_l" to R.drawable.rig_eye_l, "eye_r" to R.drawable.rig_eye_r,
+            "lid_l" to R.drawable.rig_lid_l, "lid_r" to R.drawable.rig_lid_r
+        )
+        bitmaps = RigData.LAYERS.map { l -> ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) } }
+        ready = bitmaps.all { it != null }
+    }
+
+    override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {
+        val c = canvas ?: return
+        val b = bitmaps[layer] ?: return
+        val l = RigData.LAYERS[layer]
+        meshPaint.alpha = (alpha * 255).toInt().coerceIn(0, 255)
+        c.drawBitmapMesh(b, l.meshW, l.meshH, verts, 0, null, 0, meshPaint)
+    }
+
+    private fun toPath(p: FloatArray, close: Boolean): Path {
+        path.reset()
+        var i = 0
+        while (i < p.size) {
+            if (i == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[i], p[i + 1])
+            i += 2
+        }
+        if (close) path.close()
+        return path
+    }
+
+    override fun pushClip(poly: FloatArray) {
+        val c = canvas ?: return
+        c.save()
+        c.clipPath(toPath(poly, true))
+    }
+
+    override fun popClip() { canvas?.restore() }
+
+    override fun fillPolygon(poly: FloatArray, argb: Int) {
+        fill.color = argb
+        canvas?.drawPath(toPath(poly, true), fill)
+    }
+
+    override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) {
+        stroke.color = argb; stroke.strokeWidth = width
+        canvas?.drawPath(toPath(pts, false), stroke)
+    }
+}

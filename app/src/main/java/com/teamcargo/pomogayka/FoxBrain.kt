@@ -167,6 +167,7 @@ class FoxBrain(
         if (pendingTapAt >= 0 && now - pendingTapAt > 260) { pendingTapAt = -1; onSingleTap() }
         checkLongPress()
 
+        if (touching && mode != Mode.AUTO) lookScreen(lastFX, lastFY)
         when (mode) {
             Mode.CARRY -> updateCarry(dt)
             Mode.PET -> updatePet(dt, now)
@@ -227,7 +228,12 @@ class FoxBrain(
         view.wagAmp = 3f + 6f * happiness
         view.wagMs = (2000 - 900 * happiness).toLong()
         view.showZ = false
+        view.expression = null
+        view.lookAway()
     }
+
+    /** Смотреть на точку экрана. */
+    private fun lookScreen(sx: Float, sy: Float) = view.lookAt(sx - x, sy - y)
 
     private fun attention() {
         lastAttention = SystemClock.uptimeMillis()
@@ -341,11 +347,13 @@ class FoxBrain(
 
     private fun travelToCenter(cx: Float, cy: Float, run: Boolean) = travel(cx - petW / 2f, cy - centerOffY, run)
 
+    /** Оглядеться: иногда разворачивается всем телом, чаще — только головой и глазами. */
     private fun lookAround(ms: Long) = Step(ms, onStart = {
         view.setFrame("idle", 200)
-        view.face(-view.facing)
+        if (Random.nextFloat() < 0.35f) view.face(-view.facing)
+        else view.lookAt(petW / 2f + (if (Random.nextBoolean()) 1f else -1f) * petW * rndF(1.5f, 4f), petH * rndF(0.0f, 0.9f))
         view.targetTilt = Random.nextFloat() * 8f - 4f
-    })
+    }, onUpdate = { u -> if (u >= 1f) view.lookAway() })
 
     private fun headTilt(ms: Long) = Step(ms, onStart = { view.targetTilt = if (Random.nextBoolean()) 8f else -8f; view.smoothing = 7f },
         onUpdate = { u -> if (u >= 1f) view.targetTilt = 0f })
@@ -363,7 +371,7 @@ class FoxBrain(
     private fun wagBurst(ms: Long, amp: Float = 14f) = Step(ms, onStart = { view.wagAmp = amp; view.wagMs = 520 },
         onUpdate = { u -> if (u >= 1f) relax() })
 
-    private fun yawn() = Step(1500, onStart = { view.setFrame("yawn", 300); view.smoothing = 5f; view.targetSy = 1.05f; view.targetSx = 0.98f },
+    private fun yawn() = Step(2400, onStart = { view.setFrame("yawn", 300); view.smoothing = 5f; view.targetSy = 1.03f; view.targetSx = 0.99f },
         onUpdate = { u -> if (u >= 1f) { view.setFrame("idle", 350); view.targetSy = 1f; view.targetSx = 1f } })
 
     private fun paw() = Step(900, onStart = { view.setFrame("wave", 160) }, onUpdate = { u ->
@@ -445,7 +453,11 @@ class FoxBrain(
         val poi = pois.random()
         val side = if (poi.faceOutward) 0f else (if (poi.x > foxCX) -1f else 1f) * petW * 0.75f
         queue += travelToCenter(poi.x + side, poi.y, run = character.activity > 0.7f && Random.nextBoolean())
-        queue += Step(0, onStart = { if (poi.faceOutward) view.face(if (poi.x < dm.widthPixels / 2) -1f else 1f) else view.face(poi.x - foxCX) })
+        queue += Step(0, onStart = {
+            if (poi.faceOutward) view.face(if (poi.x < dm.widthPixels / 2) -1f else 1f) else view.face(poi.x - foxCX)
+            view.expression = "curious"
+            lookScreen(poi.x, poi.y)
+        })
         queue += hold(500)
         queue += headTilt(Random.nextLong(900, 1400))
         queue += sniff(Random.nextLong(900, 1500))
@@ -455,6 +467,7 @@ class FoxBrain(
             awareness.onStudied(poi)
             poi.comment?.let { speak(it, 0.18f) }
         })
+        queue += Step(0, onStart = { view.expression = null; view.lookAway() })
         if (Random.nextFloat() < 0.4f) queue += lookAround(Random.nextLong(1000, 2000))
         queue += hold(Random.nextLong(1500, 3500))
         curiosity = 0f
@@ -491,7 +504,7 @@ class FoxBrain(
         val tx = dm.widthPixels * rndF(0.3f, 0.7f)
         val ty = dm.heightPixels * rndF(0.55f, 0.75f)
         queue += travelToCenter(tx, ty, run = false)
-        queue += hold(400) { view.face(dm.widthPixels / 2f - foxCX) }
+        queue += hold(400) { view.face(dm.widthPixels / 2f - foxCX); view.lookAtUser() }
         queue += headTilt(1200)
         queue += paw()
         queue += pose("happy", 1200) { view.wagAmp = 12f; view.wagMs = 600 }
@@ -502,7 +515,7 @@ class FoxBrain(
 
     /** Устал: зевает, кружится на месте и ложится спать. */
     private fun planRest() {
-        queue += pose("sad", Random.nextLong(2500, 5000)) { view.wagAmp = 2f; view.wagMs = 3000; view.smoothing = 4f; view.targetSy = 0.98f }
+        queue += pose("sad", Random.nextLong(2500, 5000)) { view.expression = "sleepy"; view.wagAmp = 2f; view.wagMs = 3000; view.smoothing = 4f; view.targetSy = 0.98f }
         queue += slowBlink()
         queue += yawn()
         // как собаки и лисы: потоптаться и покрутиться перед сном
@@ -544,7 +557,7 @@ class FoxBrain(
     }
 
     private fun planTired() {
-        queue += pose("sad", 3000) { view.eyes = 1; view.wagAmp = 1.5f; view.wagMs = 3500; view.smoothing = 4f }
+        queue += pose("sad", 3000) { view.expression = "sleepy"; view.wagAmp = 1.5f; view.wagMs = 3500; view.smoothing = 4f }
         queue += slowBlink()
         if (Random.nextFloat() < 0.3f) queue += yawn()
     }
@@ -581,6 +594,7 @@ class FoxBrain(
         queue += travelToCenter(dm.widthPixels * 0.5f, dm.heightPixels * 0.6f, run = true)
         queue += Step(0, onStart = { view.face(1f) })
         if (awayMs > 60 * 60_000L) { queue += bounce(0.2f, 620); queue += flipTurn(); queue += flipTurn(); queue += bounce(0.16f) }
+        queue += Step(0, onStart = { view.expression = "excited"; view.lookAtUser() })
         queue += paw()
         queue += wagBurst(2000, 16f)
         queue += Step(0, onStart = { speak(if (awayMs > 60 * 60_000L) "Ты вернулся! Я скучал 🧡" else "Привет! 🐾", 0.6f) })
@@ -678,6 +692,7 @@ class FoxBrain(
             character.shyness > 0.5f && affection < 0.6f && Random.nextFloat() < character.shyness -> ChaseStyle.SHY
             else -> ChaseStyle.PLAY
         }
+        view.expression = when (chaseStyle) { ChaseStyle.PLAY -> "excited"; ChaseStyle.LAZY -> "sleepy"; else -> "curious" }
         if (wasSleeping) {
             sleeping = false; view.showZ = false; view.breath = 1f
             queue += pose("stretch", 600, 300); queue += settle()
@@ -722,10 +737,11 @@ class FoxBrain(
                     val dx = foxCX - finger[1]; val dy = foxCY - finger[2]; val d = max(1f, hypot(dx, dy))
                     queue += hop(x + dx / d * petW * 0.8f, y + dy / d * petW * 0.5f, run = true)
                     queue += Step(0, onStart = { view.face(finger[1] - foxCX) })
-                    queue += hold(Random.nextLong(500, 900)) { view.setFrame("sad", 200) }
+                    queue += hold(Random.nextLong(500, 900)) { view.setFrame("idle", 200); view.expression = "surprised" }
                 } else {
                     // …потом осторожно подкрадывается
                     chaseStyle = ChaseStyle.CAUTIOUS
+                    view.expression = "curious"
                     queue += hold(400) { view.setFrame("idle", 250) }
                 }
             }
@@ -778,6 +794,8 @@ class FoxBrain(
     private fun endChase(now: Long, fx: Float, fy: Float) {
         mode = Mode.AUTO
         queue.clear()
+        view.expression = "curious"
+        lookScreen(fx, fy)
         boredom = (boredom - 0.4f).coerceAtLeast(0f)
         affection += 0.02f
         val v = fingerSpeed(now)
@@ -829,7 +847,7 @@ class FoxBrain(
         queue.clear()
         if (sleeping) return
         queue += slowBlink()
-        queue += pose("happy", 1200) { view.wagAmp = 12f; view.wagMs = 650 }
+        queue += pose("happy", 1200) { view.wagAmp = 12f; view.wagMs = 650; view.lookAtUser() }
         queue += settle()
         if (affection > 0.7f) queue += Step(0, onStart = { speak("Мур… то есть тяф 🧡", 0.15f) })
     }
@@ -846,6 +864,7 @@ class FoxBrain(
         view.setFrame("jump", 200)
         view.smoothing = 30f
         view.lift = 0.08f
+        view.rigImpulse("startle")
     }
 
     private fun updateCarry(dt: Float) {
@@ -875,11 +894,9 @@ class FoxBrain(
         })
         queue += settle()
         if (now - carryStart > 5000 && character.shyness > 0.5f) {
-            queue += pose("sad", 1000); queue += flipTurn()
+            queue += pose("sad", 1000) { view.expression = "annoyed" }; queue += flipTurn()
         } else {
-            queue += Step(500, onStart = { view.smoothing = 30f }, onUpdate = { u ->   // отряхивается
-                view.targetTilt = 7f * sin(u * 6f * PI.toFloat()) * (1f - u)
-            })
+            queue += Step(800, onStart = { view.rigImpulse("shake") })   // отряхивается
             queue += wagBurst(1200)
         }
     }
@@ -901,23 +918,30 @@ class FoxBrain(
             tapTimes.clear()
             interrupt()
             affection -= 0.02f
-            queue += pose("sad", 900)
+            queue += pose("sad", 900) { view.expression = "annoyed" }
             queue += flipTurn()
             queue += hop(x - view.facing * petW * 0.6f, y, run = false)
             queue += settle("sad"); queue += hold(2500)
             return
         }
         if (sleeping) {
-            if (tapTimes.size >= 2) { wake(); queue.add(3, pose("sad", 800)) }   // разбудили — немного ворчит
+            if (tapTimes.size >= 2) { wake(); queue.add(3, pose("sad", 800) { view.expression = "annoyed" }) }   // разбудили — немного ворчит
             else { interrupt(); view.setFrame("sleep", 0); view.showZ = true
                 queue += Step(400, onStart = { view.smoothing = 25f }, onUpdate = { u -> view.targetSy = 1f - 0.05f * sin(PI.toFloat() * u) }) }
             return
         }
         interrupt()
-        when (Random.nextInt(6)) {
+        when (Random.nextInt(8)) {
             0 -> { queue += bounce(); queue += wagBurst(1000) }
             1 -> { queue += paw(); queue += wagBurst(800) }
-            2 -> { queue += headTilt(1100); queue += slowBlink() }
+            2 -> { queue += hold(0) { view.lookAtUser(); view.expression = "curious" }; queue += headTilt(1100); queue += slowBlink() }
+            6 -> { // вздрогнул от неожиданности, потом обрадовался
+                queue += hold(700) { view.rigImpulse("startle"); view.expression = "surprised" }
+                queue += pose("happy", 900) { view.expression = "happy"; view.lookAtUser() }
+            }
+            7 -> { // улыбается тебе и дёргает ушком
+                queue += hold(1400) { view.expression = "happy"; view.lookAtUser(); view.rigImpulse("flick") }
+            }
             3 -> { queue += flipTurn(); queue += flipTurn(); queue += pose("happy", 600) }
             4 -> { // «буп» в нос — щекотно
                 queue += Step(450, onStart = { view.smoothing = 30f; view.eyes = 2 }, onUpdate = { u ->

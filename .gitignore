@@ -1,0 +1,4 @@
+tools/rig-preview/build/
+tools/rig-preview/.gradle/
+tools/rig-preview/.kotlin/
+tools/rig/work/
