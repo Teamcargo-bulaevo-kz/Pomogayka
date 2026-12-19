@@ -567,6 +567,11 @@ class FoxBrain(
         screenAwake = true
         start()
         mode = Mode.AUTO
+        if (awayMs < 60_000L && energy > 0.3f) {
+            // выключали ненадолго — просто открыл глаза
+            sleeping = false; queue.clear(); cur = null; relax()
+            queue += settle(); queue += slowBlink(); return
+        }
         if (awayMs < 3 * 60_000L) { if (!isNight()) energy = max(energy, 0.5f); wake(); return }
         attention()
         affection += 0.01f
