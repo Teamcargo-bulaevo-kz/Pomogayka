@@ -33,6 +33,27 @@ class MainActivity : Activity() {
         addPetButton(root, "🦊 Лисёнок", "fox")
         addPetButton(root, "🐱 Котик", "cat")
         addPetButton(root, "🐶 Собачка", "dog")
+        root.addView(TextView(this).apply {
+            text = "Напоминания о перерыве"
+            textSize = 19f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 18, 0, 4)
+        })
+        val breakButton = Button(this)
+        fun updateBreakButton() {
+            breakButton.text = "Напоминать каждые " + prefs.getInt("break_minutes", 25) + " минут"
+        }
+        breakButton.setOnClickListener {
+            val options = listOf(20, 25, 30, 45)
+            val current = prefs.getInt("break_minutes", 25)
+            val next = options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
+            prefs.edit().putInt("break_minutes", next).apply()
+            updateBreakButton()
+        }
+        updateBreakButton()
+        root.addView(breakButton)
+        root.addView(TextView(this).apply {
+            text = "Питомец предложит сделать паузу на 5 минут. Счётчик учитывает время с включённым экраном, пока Помогайка работает."
+            textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 14)
+        })
         root.addView(Button(this).apply {
             text = "Показать на экране"
             setOnClickListener { enableAssistant() }
