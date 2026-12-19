@@ -53,7 +53,7 @@ class FloatingAssistantService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> { screenOn = false; setPetMood("sleep") }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; setPetMood("idle") }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; lastInteraction = System.currentTimeMillis(); setPetMood("idle") }
             }
         }
     }
@@ -103,8 +103,12 @@ class FloatingAssistantService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(screenReceiver, filter)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(screenReceiver, filter)
+        }
         receiverRegistered = true
         showBubble()
         handler.post(timerTask)
