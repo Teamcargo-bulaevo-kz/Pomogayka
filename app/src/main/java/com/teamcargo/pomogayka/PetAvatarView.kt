@@ -47,6 +47,17 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
 
     private val frames: Map<String, Bitmap> = if (pet == "fox") loadFox() else emptyMap()
 
+    /** Хвосты отдельным слоем (fox_*_tail.webp) и точка крепления хвоста в пикселях кадра 320×320. */
+    private val tailPivot = mapOf(
+        "idle" to (215f to 286f), "wave" to (204f to 282f), "sad" to (240f to 296f),
+        "yawn" to (202f to 296f), "stretch" to (132f to 152f)
+    )
+    private val tm = Matrix()
+
+    // --- моргание: 0..170 мс полуприкрыт → закрыт → полуприкрыт ---
+    private var nextBlinkAt = SystemClock.uptimeMillis() + 2000L
+    private var blinkStart = -1L
+
     // --- состояние анимации ---
     private var action: String? = null      // разовое действие: jump, wave, stretch, spin
     private var actionStart = 0L
@@ -63,13 +74,29 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val ids = mapOf(
             "idle" to R.drawable.fox_idle, "blink" to R.drawable.fox_blink, "wave" to R.drawable.fox_wave,
             "yawn" to R.drawable.fox_yawn, "sleep" to R.drawable.fox_sleep, "stretch" to R.drawable.fox_stretch,
-            "jump" to R.drawable.fox_jump, "happy" to R.drawable.fox_happy, "sad" to R.drawable.fox_sad
+            "jump" to R.drawable.fox_jump, "happy" to R.drawable.fox_happy, "sad" to R.drawable.fox_sad,
+            // моргание (b1 — полуприкрыт, b2 — закрыт)
+            "idle_b1" to R.drawable.fox_idle_b1, "idle_b2" to R.drawable.fox_idle_b2,
+            "wave_b1" to R.drawable.fox_wave_b1, "wave_b2" to R.drawable.fox_wave_b2,
+            "happy_b1" to R.drawable.fox_happy_b1, "happy_b2" to R.drawable.fox_happy_b2,
+            "sad_b2" to R.drawable.fox_sad_b2,
+            // хвосты
+            "idle_tail" to R.drawable.fox_idle_tail, "wave_tail" to R.drawable.fox_wave_tail,
+            "sad_tail" to R.drawable.fox_sad_tail, "yawn_tail" to R.drawable.fox_yawn_tail,
+            "stretch_tail" to R.drawable.fox_stretch_tail
         )
         return ids.mapNotNull { (k, id) -> BitmapFactory.decodeResource(resources, id, opts)?.let { k to it } }.toMap()
     }
 
     fun setMood(value: String) {
+        // "blink" от сервиса — просто моргнуть сейчас, позу не менять
+        if (value == "blink" && frames.isNotEmpty()) { blinkNow(); return }
         mood = value
+        invalidate()
+    }
+
+    fun blinkNow() {
+        if (blinkStart < 0) blinkStart = SystemClock.uptimeMillis()
         invalidate()
     }
 
@@ -148,18 +175,19 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val w = width.toFloat()
         val ground = height - w * 0.04f
         var frame = when (mood) {
-            "blink" -> "blink"; "happy" -> "happy"; "sleep" -> "sleep"; "yawn" -> "yawn"
+            "happy" -> "happy"; "sleep" -> "sleep"; "yawn" -> "yawn"
             "tired", "sleepy" -> "sad"; "play" -> "wave"; else -> "idle"
         }
         var lift = 0f          // высота над землёй, в долях ширины
         var sx = 1f; var sy = 1f
         var rot = 0f
 
+        var wagAmp = 6f; var wagMs = 1600L   // виляние хвостом: амплитуда в градусах и период
         // дыхание / фоновое покачивание
         when (mood) {
             "sleep" -> { sy = 1f + 0.03f * wave01(now, 3200); sx = 1f - 0.012f * wave01(now, 3200) }
-            "tired", "sleepy" -> { sy = 1f + 0.012f * wave01(now, 2600); rot = 1.5f * wave01(now, 5200) }
-            "happy", "play" -> { val h = wave01(now, 700); if (h > 0) lift = 0.05f * h; frame = if ((now / 1400) % 2 == 0L) "happy" else "wave" }
+            "tired", "sleepy" -> { sy = 1f + 0.012f * wave01(now, 2600); rot = 1.5f * wave01(now, 5200); wagAmp = 3f; wagMs = 3200L }
+            "happy", "play" -> { wagAmp = 13f; wagMs = 520L; val h = wave01(now, 700); if (h > 0) lift = 0.05f * h; frame = if ((now / 1400) % 2 == 0L) "happy" else "wave" }
             "yawn" -> { sy = 1.04f; sx = 0.98f }
             else -> { sy = 1f + 0.018f * wave01(now, 2400); rot = 1.2f * wave01(now, 4800) }
         }
@@ -175,10 +203,10 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
                     else -> { val k = (u - 0.78f) / 0.22f; frame = "happy"; sy = 1f - 0.14f * sin(PI.toFloat() * k); sx = 1f + 0.08f * sin(PI.toFloat() * k) }
                 }
                 "wave" -> { frame = if (u < 0.5f || ((u * 10).toInt() % 2 == 0)) "wave" else "happy"; rot = 4f * sin(u * 6f * PI.toFloat()); lift = 0.03f * abs(sin(u * 4f * PI.toFloat())) }
-                "stretch" -> when {
+                "stretch" -> { wagAmp = 16f; wagMs = 600L; when {
                     u < 0.45f -> { frame = "stretch"; sx = 1f + 0.05f * sin(u / 0.45f * PI.toFloat()); sy = 1f - 0.05f * sin(u / 0.45f * PI.toFloat()) }
                     else -> { val k = (u - 0.45f) / 0.55f; frame = "jump"; lift = 0.16f * abs(sin(k * 2f * PI.toFloat())); rot = 10f * sin(k * 2f * PI.toFloat()) }
-                }
+                } }
                 "spin" -> {
                     frame = "happy"
                     if (now - actionStart > TURN_MS + 120 && turnStart < 0 && facing != spinBack) turnTo(spinBack)
@@ -197,8 +225,29 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             sy = if (frame == "stretch") 0.93f else 1.04f
         }
 
+        if (act == "wave" || act == "jump" || act == "spin") { wagAmp = 12f; wagMs = 560L }
+
+        // моргание — только для кадров с открытыми глазами
+        if (blinkStart < 0 && now >= nextBlinkAt && mood != "sleep") blinkStart = now
+        var face = frame
+        if (blinkStart >= 0) {
+            val e = now - blinkStart
+            if (e > 170) {
+                blinkStart = -1
+                // иногда моргает дважды подряд
+                nextBlinkAt = now + if (Math.random() < 0.2) 220L else (2500L + (Math.random() * 4000).toLong())
+            } else {
+                val stage = if (e in 50L..120L) "_b2" else "_b1"
+                face = when {
+                    frames.containsKey(frame + stage) -> frame + stage
+                    frames.containsKey(frame + "_b2") -> frame + "_b2"
+                    else -> frame
+                }
+            }
+        }
+
         val flip = currentFlip()
-        val bmp = frames[frame] ?: frames["idle"] ?: return
+        val bmp = frames[face] ?: frames["idle"] ?: return
         val liftPx = lift * w
 
         // тень: меньше и светлее, когда персонаж высоко
@@ -223,6 +272,17 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             cm.setScale(d, d, d, 1f)
             spritePaint.colorFilter = ColorMatrixColorFilter(cm)
         } else spritePaint.colorFilter = null
+        // хвост рисуем позади тела, поворачивая вокруг корня
+        val tail = frames[frame + "_tail"]
+        val piv = tailPivot[frame]
+        if (tail != null && piv != null) {
+            val k = (now % wagMs).toFloat() / wagMs
+            val ang = wagAmp * sin(2f * PI.toFloat() * k) + wagAmp * 0.25f * sin(4f * PI.toFloat() * k)
+            tm.reset()
+            tm.postRotate(ang, piv.first, piv.second)
+            tm.postConcat(m)
+            canvas.drawBitmap(tail, tm, spritePaint)
+        }
         canvas.drawBitmap(bmp, m, spritePaint)
 
         if (mood == "sleep" && action == null) {
