@@ -29,6 +29,7 @@ import android.animation.PropertyValuesHolder
 import android.widget.TextView
 import kotlin.random.Random
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class FloatingAssistantService : Service() {
     private lateinit var windowManager: WindowManager
@@ -39,6 +40,10 @@ class FloatingAssistantService : Service() {
     private var downY = 0f
     private var startX = 0
     private var startY = 0
+    private var dragTargetX = 24f
+    private var dragTargetY = 260f
+    private var isDragging = false
+    private var dragChaseRunning = false
     private var animator: ObjectAnimator? = null
     private var moveAnimator: ValueAnimator? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -154,26 +159,35 @@ class FloatingAssistantService : Service() {
                     MotionEvent.ACTION_DOWN -> {
                         moveAnimator?.cancel()
                         handler.removeCallbacks(wanderTask)
+                        animator?.cancel()
+                        animator = null
+                        isDragging = true
                         downX = event.rawX; downY = event.rawY
                         startX = params.x; startY = params.y
+                        dragTargetX = params.x.toFloat()
+                        dragTargetY = params.y.toFloat()
                         lastInteraction = System.currentTimeMillis()
                         setPetMood("happy")
+                        startDragChase()
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = startX + (event.rawX - downX).toInt()
-                        params.y = startY + (event.rawY - downY).toInt()
-                        windowManager.updateViewLayout(view, params)
+                        val metrics = resources.displayMetrics
+                        dragTargetX = (startX + event.rawX - downX).coerceIn(0f, (metrics.widthPixels - 88).coerceAtLeast(0).toFloat())
+                        dragTargetY = (startY + event.rawY - downY).coerceIn(0f, (metrics.heightPixels - 120).coerceAtLeast(0).toFloat())
                         true
                     }
-                    MotionEvent.ACTION_UP -> {
-                        handler.postDelayed(wanderTask, 3500L)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isDragging = false
                         if (abs(event.rawX - downX) < 8 && abs(event.rawY - downY) < 8) {
                             setPetMood("play")
                             jump()
                             handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
                             toggleHint()
-                        } else setPetMood("idle")
+                        } else {
+                            setPetMood("idle")
+                            handler.postDelayed(wanderTask, 3500L)
+                        }
                         true
                     }
                     else -> true
@@ -182,12 +196,69 @@ class FloatingAssistantService : Service() {
         }
         windowManager.addView(bubble, params)
         handler.postDelayed(wanderTask, 4500L)
+        startIdleAnimation()
+    }
+
+    private fun startDragChase() {
+        if (dragChaseRunning) return
+        dragChaseRunning = true
+        handler.post(object : Runnable {
+            override fun run() {
+                val pet = bubble
+                if (pet == null || !::params.isInitialized) {
+                    dragChaseRunning = false
+                    return
+                }
+
+                val dx = dragTargetX - params.x
+                val dy = dragTargetY - params.y
+                val distance = hypot(dx, dy)
+
+                if (distance > 1.2f) {
+                    // Пружинящее следование: персонаж догоняет палец, а не приклеен к нему.
+                    val follow = if (isDragging) 0.24f else 0.30f
+                    val oldX = params.x
+                    params.x += (dx * follow).toInt().let { if (it == 0 && abs(dx) > 1f) if (dx > 0) 1 else -1 else it }
+                    params.y += (dy * follow).toInt().let { if (it == 0 && abs(dy) > 1f) if (dy > 0) 1 else -1 else it }
+                    val velocityX = params.x - oldX
+                    pet.rotation = (velocityX * 1.15f).coerceIn(-12f, 12f)
+                    pet.translationY = -((distance * 0.035f).coerceIn(0f, 9f))
+                    try {
+                        windowManager.updateViewLayout(pet, params)
+                    } catch (_: Exception) {
+                        dragChaseRunning = false
+                        return
+                    }
+                    handler.postDelayed(this, 16L)
+                } else if (isDragging) {
+                    handler.postDelayed(this, 16L)
+                } else {
+                    params.x = dragTargetX.toInt()
+                    params.y = dragTargetY.toInt()
+                    try { windowManager.updateViewLayout(pet, params) } catch (_: Exception) {}
+                    pet.animate().rotation(0f).translationY(0f).setDuration(180L).withEndAction {
+                        if (!isDragging && bubble === pet) startIdleAnimation()
+                    }.start()
+                    dragChaseRunning = false
+                }
+            }
+        })
+    }
+
+    private fun startIdleAnimation() {
+        val pet = bubble ?: return
+        animator?.cancel()
         animator = ObjectAnimator.ofPropertyValuesHolder(
-            bubble,
+            pet,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.06f, 1f),
             PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.06f, 1f),
             PropertyValuesHolder.ofFloat(View.ROTATION, -3f, 3f, -3f)
-        ).apply { duration = 2400; repeatCount = ObjectAnimator.INFINITE; interpolator = AccelerateDecelerateInterpolator(); start() }
+        ).apply {
+            duration = 2400L
+            repeatCount = ObjectAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
     }
 
     private fun setPetMood(value: String) {
