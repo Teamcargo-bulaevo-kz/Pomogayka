@@ -358,7 +358,7 @@ class FoxBrain(
     private fun headTilt(ms: Long) = Step(ms, onStart = { view.targetTilt = if (Random.nextBoolean()) 8f else -8f; view.smoothing = 7f },
         onUpdate = { u -> if (u >= 1f) view.targetTilt = 0f })
 
-    private fun sniff(ms: Long) = Step(ms, onStart = { view.eyes = 1; view.smoothing = 30f }, onUpdate = { u ->
+    private fun sniff(ms: Long) = Step(ms, onStart = { view.eyes = 1; view.smoothing = 30f; view.rigImpulse("sniff") }, onUpdate = { u ->
         view.targetSy = 1f + 0.018f * sin(u * ms / 1000f * 2f * PI.toFloat() * 6f)
         view.targetTilt = 4f
         if (u >= 1f) { view.eyes = 0; view.targetSy = 1f; view.targetTilt = 0f; view.smoothing = 10f }

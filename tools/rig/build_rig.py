@@ -127,13 +127,16 @@ for nm,e in (('lid_l',EYE_L),('lid_r',EYE_R)):
     lowB=cv2.GaussianBlur(warped[...,:3],(0,0),7)
     warped[...,:3]=warped[...,:3]-lowB+lowI
     save(nm,warped[...,:3],ellmask(e,6.5,2.2)*(warped[...,3]/255))
+# поза сна — один слой, оживляется сеткой (дыхание, уши, лапки)
+SL=np.array(Image.open('src_sleep.png').convert('RGBA')).astype(np.float32)
+save('sleep',SL[...,:3],SL[...,3]/255)
 rig=dict(size=S,layers=layers,eyeL=EYE_L,eyeR=EYE_R,earLPiv=EAR_L_PIV,earRPiv=EAR_R_PIV,tailRoot=TAIL_ROOT)
 json.dump(rig,open('layers/rig.json','w'),indent=1)
 print(json.dumps(layers))
 
 # ---------- Kotlin-константы ----------
-order=['tail','body','ear_l','ear_r','head','eye_l','eye_r','lid_l','lid_r']
-mesh={'tail':(10,12),'body':(14,14),'ear_l':(6,9),'ear_r':(7,8),'head':(22,18),'eye_l':(12,12),'eye_r':(12,12),'lid_l':(6,6),'lid_r':(6,6)}
+order=['tail','body','ear_l','ear_r','head','eye_l','eye_r','lid_l','lid_r','sleep']
+mesh={'tail':(10,12),'body':(14,14),'ear_l':(6,9),'ear_r':(7,8),'head':(22,18),'eye_l':(12,12),'eye_r':(12,12),'lid_l':(6,6),'lid_r':(6,6),'sleep':(24,16)}
 kt='''package com.teamcargo.pomogayka.rig
 
 // Сгенерировано build_rig.py — координаты слоёв лисёнка в пространстве рига 400×400.

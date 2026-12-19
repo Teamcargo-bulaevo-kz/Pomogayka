@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.os.SystemClock
 import android.view.View
 import com.teamcargo.pomogayka.rig.FoxRig
+import com.teamcargo.pomogayka.rig.SleepRig
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -48,6 +49,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     // ---------- риг: сидячие позы рисуются деформацией сеток (дыхание, мимика, взгляд, уши, хвост) ----------
     private val rigCanvas: AndroidRigCanvas? = if (pet == "fox") AndroidRigCanvas(resources).takeIf { it.ready } else null
     private val rig = FoxRig()
+    private val sleepRig = SleepRig()
     private val rigFrames = mapOf("idle" to "neutral", "blink" to "content", "happy" to "happy", "sad" to "sad", "yawn" to "neutral")
     private val mRig = Matrix()
     private val mInv = Matrix()
@@ -191,7 +193,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         drawFox(canvas)
         postInvalidateDelayed(when {
             lift > 0f || prevFrame != null || turnStart >= 0 || dustStart >= 0 -> 16L
-            frame == "sleep" -> 50L
+            frame == "sleep" -> 33L
+            rigCanvas != null -> 16L     // риг: 60 кадров/с, чтобы мимика и дыхание были плавными
             else -> 33L
         })
     }
@@ -240,7 +243,9 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             rig.extraRoll = tilt * 0.7f
             rig.wagAmpOverride = curWagAmp * 1.1f
             rig.wagHzOverride = 1000f / wagMs.coerceAtLeast(120L)
+            rig.breathBoost = breath
             rig.update(dt)
+            if (frame == "sleep" || prevFrame == "sleep") sleepRig.update(dt)
         }
 
         // тень
@@ -286,7 +291,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     private fun drawLayer(canvas: Canvas, name: String, eyeStage: Int, flip: Float, edge: Float,
                           w: Float, ground: Float, bsx: Float, bsy: Float, alpha: Int) {
         val rc = rigCanvas
-        if (rc != null && rigFrames.containsKey(name)) { drawRig(canvas, rc, flip, edge, w, ground, alpha); return }
+        if (rc != null && (rigFrames.containsKey(name) || name == "sleep")) { drawRig(canvas, rc, name == "sleep", flip, edge, w, ground, alpha); return }
         val face = when (eyeStage) {
             1 -> if (frames.containsKey(name + "_b1")) name + "_b1" else name
             2 -> when { frames.containsKey(name + "_b2") -> name + "_b2"; name == "idle" -> "blink"; else -> name }
@@ -314,7 +319,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         spritePaint.alpha = 255
     }
 
-    private fun drawRig(canvas: Canvas, rc: AndroidRigCanvas, flip: Float, edge: Float, w: Float, ground: Float, alpha: Int) {
+    private fun drawRig(canvas: Canvas, rc: AndroidRigCanvas, sleeping: Boolean, flip: Float, edge: Float, w: Float, ground: Float, alpha: Int) {
         val size = 400f
         val scale = w / size
         val fx = (if (flip >= 0) 1f else -1f) * max(0.10f, abs(flip))
@@ -324,8 +329,9 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         mRig.postSkew(0f, 0.10f * edge * (if (turnFrom > 0) 1f else -1f))
         mRig.postRotate(tilt * 0.3f * (if (flip >= 0) 1f else -1f))
         mRig.postTranslate(w / 2f, ground - lift * w)
-        // взгляд: точку из координат вида переводим в пространство рига
-        val lv = lookView
+        // взгляд: точку из координат вида переводим в пространство рига.
+        // при развороте голова и глаза опережают тело — сначала смотрит туда, куда повернётся
+        val lv = if (turnStart >= 0) floatArrayOf(w / 2f + facing * w * 3f, height * 0.45f) else lookView
         rig.lookTarget = when {
             lv == null -> null
             lv[0].isNaN() -> floatArrayOf(168f, 175f)
@@ -336,7 +342,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val layer = if (a < 255) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), a) else canvas.save()
         canvas.concat(mRig)
         rc.canvas = canvas
-        rig.draw(rc)
+        if (sleeping) sleepRig.draw(rc) else rig.draw(rc)
         rc.canvas = null
         canvas.restoreToCount(layer)
     }

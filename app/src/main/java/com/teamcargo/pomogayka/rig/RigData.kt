@@ -14,6 +14,7 @@ object RigData {
         LayerDef("eye_r", 181f, 155f, 64f, 62f, 12, 12),
         LayerDef("lid_l", 83f, 130f, 80f, 83f, 6, 6),
         LayerDef("lid_r", 173f, 146f, 80f, 80f, 6, 6),
+        LayerDef("sleep", 10f, 146f, 380f, 246f, 24, 16),
     )
     val EYE_L = floatArrayOf(122.4f, 171.3f, 25.7f, 27.4f)
     val EYE_R = floatArrayOf(212.6f, 185.6f, 25.9f, 25.9f)

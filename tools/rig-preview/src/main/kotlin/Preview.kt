@@ -1,6 +1,7 @@
 import com.teamcargo.pomogayka.rig.FoxRig
 import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
+import com.teamcargo.pomogayka.rig.SleepRig
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -114,15 +115,18 @@ fun main(args: Array<String>) {
     val seconds = args.getOrElse(2) { "31" }.toFloat()
     val fps = args.getOrElse(3) { "30" }.toInt()
     val scale = args.getOrElse(4) { "1" }.toDouble()
-    val only = args.getOrNull(5)?.split(",")?.map { it.toFloat() }
+    val only = args.getOrNull(5)?.takeIf { it != "-" }?.split(",")?.map { it.toFloat() }
+    val scene = args.getOrElse(6) { "showcase" }
+    val sleep = SleepRig()
     val layers = RigData.LAYERS.map { ImageIO.read(File(layersDir, "rig_${it.name}.png")) }
     val rig = FoxRig()
     val n = (seconds * fps).toInt()
     var prev = -1f
     for (f in 0..n) {
         val t = f.toFloat() / fps
-        val label = showcase(rig, t, prev); prev = t
-        rig.update(1f / fps)
+        val label = if (scene == "sleep") "спит: дыхание, уши, сны" else showcase(rig, t, prev)
+        prev = t
+        if (scene == "sleep") sleep.update(1f / fps) else rig.update(1f / fps)
         if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
         val size = (400 * scale).toInt()
         val img = BufferedImage(size, size + (24 * scale).toInt(), BufferedImage.TYPE_INT_ARGB)
@@ -133,7 +137,7 @@ fun main(args: Array<String>) {
         g.color = Color(0, 0, 0, 40); g.fillOval((size * 0.25).toInt(), (size * 0.955).toInt(), (size * 0.6).toInt(), (size * 0.05).toInt())
         g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), (size + 18 * scale).toInt())
         g.scale(scale, scale)
-        rig.draw(J2DCanvas(g, layers))
+        if (scene == "sleep") sleep.draw(J2DCanvas(g, layers)) else rig.draw(J2DCanvas(g, layers))
         g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(f)))
     }

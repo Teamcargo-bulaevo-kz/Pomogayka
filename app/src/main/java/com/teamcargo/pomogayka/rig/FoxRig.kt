@@ -66,6 +66,8 @@ class FoxRig {
     /** Виляние хвоста от мозга: амплитуда (°) и частота (Гц); < 0 — по выражению. */
     var wagAmpOverride = -1f
     var wagHzOverride = -1f
+    /** Сила дыхания от мозга: 1 — спокойно, 2+ — запыхался (часто дышит открытым ртом). */
+    var breathBoost = 1f
 
     // ------------------------------------------------------------------ пружины
     private val yaw = Spring(0f, 28f, 0.9f)
@@ -113,7 +115,7 @@ class FoxRig {
     private var yawnT = -1f
     private var shakeT = -1f
     private var startleT = -1f
-    private var pantT = 0f
+    private var sniffT = -1f
 
     // базовые значения выражения
     private var eLid = 0f; private var eLower = 0f; private var eBrow = 0f; private var eSad = 0f
@@ -152,6 +154,7 @@ class FoxRig {
             "flick" -> flickEar(Random.nextBoolean())
             "blink" -> if (blinkT < 0) blinkT = 0f
             "step" -> stepPaw()
+            "sniff" -> sniffT = 0f
         }
     }
 
@@ -177,8 +180,10 @@ class FoxRig {
         tailHzTarget = if (wagHzOverride > 0) wagHzOverride else eTailHz
         tailAmp.target = if (wagAmpOverride >= 0) wagAmpOverride else eTailAmp
         tailBase.target = eTailBase
-        breathRateTarget = eBreathRate
-        breathAmp.target = eBreathAmp
+        val boost = breathBoost.coerceIn(0.5f, 3f)
+        breathRateTarget = eBreathRate * (1f + (boost - 1f) * 1.4f)
+        breathAmp.target = eBreathAmp * (0.6f + 0.4f * boost)
+        val panting = ePant || boost > 1.7f
         if (eyesOverride >= 0f) { lid = max(lid, eyesOverride); if (eyesOverride >= 0.9f) low = max(low, 0.2f) }
 
         // --- зевок: вдох с открытой пастью, глаза зажмурены, уши назад
@@ -259,7 +264,8 @@ class FoxRig {
         lower.target = low
         brow.target = br; sad.target = sd
         pupil.target = pu
-        mouth.target = mo + if (ePant) 0.12f * sin(time * 2f * PI.toFloat() * 3.2f) else 0f
+        mouth.target = (if (panting) max(mo, 0.35f) else mo) + if (panting) 0.12f * sin(time * 2f * PI.toFloat() * 3.2f) else 0f
+        if (sniffT >= 0f) { sniffT += dt; if (sniffT > 1.1f) sniffT = -1f }
 
         // --- уши: базовое положение + случайные подёргивания + отклик на поворот головы
         earL.target = ear + yaw.velocity * 3f
@@ -369,6 +375,12 @@ class FoxRig {
         val inL = ((x - 116f) / 28f).coerceIn(0f, 1f); val inR = ((236f - x) / 28f).coerceIn(0f, 1f)
         dy -= gL * (if (b > 0) b * 5f else b * 5f * inL) + gR * (if (b > 0) b * 5f else b * 5f * inR)
         dy -= s * 6f * (gL * inL + gR * inR)
+        // носик шевелится, когда принюхивается
+        if (sniffT >= 0f) {
+            val k = sin(sniffT * 2f * PI.toFloat() * 7f) * (1f - sniffT / 1.1f)
+            val g = gauss(x - 162f, y - 207f, 11f)
+            dy -= k * 1.6f * g; dx += k * 0.4f * g
+        }
         // щёки поднимаются в улыбке
         dy -= lower.value * 3.5f * (gauss(x - 138f, y - 214f, 16f) + gauss(x - 190f, y - 218f, 16f))
         var nx = x + dx; var ny = y + dy
