@@ -90,6 +90,17 @@ class FloatingAssistantService : Service() {
         }
     }
 
+    private val blinkTask = object : Runnable {
+        override fun run() {
+            if (screenOn && screenUnlocked && breakSeconds == 0 && (petMood == "idle" || petMood == "happy")) {
+                val previous = petMood
+                setPetMood("blink")
+                handler.postDelayed({ if (petMood == "blink") setPetMood(previous) }, 180L)
+            }
+            handler.postDelayed(this, Random.nextLong(5200L, 9200L))
+        }
+    }
+
     private val wanderTask = object : Runnable {
         override fun run() {
             wander()
@@ -117,6 +128,7 @@ class FloatingAssistantService : Service() {
         receiverRegistered = true
         showBubble()
         handler.post(timerTask)
+        handler.postDelayed(blinkTask, 3000L)
     }
 
     private fun startAsForeground() {
@@ -157,7 +169,9 @@ class FloatingAssistantService : Service() {
                     MotionEvent.ACTION_UP -> {
                         handler.postDelayed(wanderTask, 3500L)
                         if (abs(event.rawX - downX) < 8 && abs(event.rawY - downY) < 8) {
+                            setPetMood("play")
                             jump()
+                            handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
                             toggleHint()
                         } else setPetMood("idle")
                         true
@@ -260,6 +274,7 @@ class FloatingAssistantService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(timerTask)
+        handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(wanderTask)
         if (receiverRegistered) try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         moveAnimator?.cancel(); moveAnimator = null
