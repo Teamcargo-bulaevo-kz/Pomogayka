@@ -33,7 +33,9 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val white=0xFFFFF7E8.toInt(); val dark=0xFF49372F.toInt(); val pink=0xFFF18F91.toInt()
         val sleeping = mood == "sleep"
         val yawning = mood == "yawn"
+        val blinking = mood == "blink"
         val tired = mood == "tired" || mood == "sleepy" || sleeping || yawning
+        val excited = mood == "happy" || mood == "play"
         when (pet) {
             "cat" -> {
                 triangle(canvas,arrayOf(16f,42f,22f,5f,45f,30f),0xFF9C9AA8.toInt())
@@ -41,8 +43,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
                 triangle(canvas,arrayOf(24f,30f,26f,15f,39f,30f),pink)
                 triangle(canvas,arrayOf(61f,30f,75f,15f,77f,32f),pink)
                 circle(canvas,50f,53f,38f,0xFFB9B7C4.toInt())
-                if (tired) { oval(canvas,35f,53f,5f,2f,dark); oval(canvas,65f,53f,5f,2f,dark) }
-                else { oval(canvas,35f,53f,4f,if (mood=="happy") 7f else 6f,dark); oval(canvas,65f,53f,4f,if (mood=="happy") 7f else 6f,dark) }
+                if (tired || blinking) { oval(canvas,35f,53f,5f,2f,dark); oval(canvas,65f,53f,5f,2f,dark) }
+                else { oval(canvas,35f,53f,4f,if (excited) 7f else 6f,dark); oval(canvas,65f,53f,4f,if (excited) 7f else 6f,dark); circle(canvas,36f,51f,1.5f,white); circle(canvas,66f,51f,1.5f,white) }
                 circle(canvas,50f,65f,4f,pink)
                 if (yawning) oval(canvas,50f,73f,5f,8f,dark) else oval(canvas,50f,73f,2f,5f,dark)
                 circle(canvas,26f,67f,6f,0xFFFFB7B4.toInt()); circle(canvas,74f,67f,6f,0xFFFFB7B4.toInt())
@@ -50,8 +52,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             "dog" -> {
                 oval(canvas,16f,52f,15f,29f,0xFF9A633D.toInt()); oval(canvas,84f,52f,15f,29f,0xFF9A633D.toInt())
                 circle(canvas,50f,53f,39f,0xFFDCA66D.toInt()); oval(canvas,50f,70f,21f,16f,white)
-                if (tired) { oval(canvas,35f,51f,5f,2f,dark); oval(canvas,65f,51f,5f,2f,dark) }
-                else { oval(canvas,35f,51f,4f,6f,dark); oval(canvas,65f,51f,4f,6f,dark) }
+                if (tired || blinking) { oval(canvas,35f,51f,5f,2f,dark); oval(canvas,65f,51f,5f,2f,dark) }
+                else { oval(canvas,35f,51f,4f,6f,dark); oval(canvas,65f,51f,4f,6f,dark); circle(canvas,36f,49f,1.5f,white); circle(canvas,66f,49f,1.5f,white) }
                 circle(canvas,50f,67f,5f,dark)
                 if (yawning) oval(canvas,50f,78f,5f,7f,dark) else oval(canvas,50f,77f,2f,4f,dark)
                 circle(canvas,26f,68f,6f,0xFFFFB7B4.toInt()); circle(canvas,74f,68f,6f,0xFFFFB7B4.toInt())
@@ -71,6 +73,9 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         }
         if (sleeping) {
             color(0xFF6D5148.toInt()); p.textSize=15f; canvas.drawText("z",72f,18f,p); canvas.drawText("Z",82f,8f,p)
+        }
+        if (mood == "play" || mood == "happy") {
+            color(0xFFFFC85A.toInt()); circle(canvas,12f,24f,3f,p.color); circle(canvas,88f,27f,2.5f,p.color)
         }
         canvas.restore()
     }
