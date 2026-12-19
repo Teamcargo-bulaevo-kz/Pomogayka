@@ -79,6 +79,7 @@ class FloatingAssistantService : Service() {
                         reminderShown = false
                         setPetMood("happy")
                         showMessage("Ура, ты отдохнул! Давай продолжим 😊", 4500L)
+                        handler.postDelayed(wanderTask, 2500L)
                     }
                 } else {
                     activeSeconds++
@@ -336,7 +337,7 @@ class FloatingAssistantService : Service() {
     private fun showBreakPrompt() {
         reminderShown = true
         setPetMood("tired")
-        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, когда закончишь.", 0L) {
+        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, чтобы начать отдых.", 0L) {
             removeHint()
             breakSeconds = 5 * 60
             setPetMood("sleep")
