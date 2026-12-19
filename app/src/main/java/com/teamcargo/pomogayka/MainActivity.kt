@@ -34,6 +34,31 @@ class MainActivity : Activity() {
         addPetButton(root, "🐱 Котик", "cat")
         addPetButton(root, "🐶 Собачка", "dog")
         root.addView(TextView(this).apply {
+            text = "Характер лисёнка"
+            textSize = 19f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 18, 0, 4)
+        })
+        val charButton = Button(this)
+        fun updateCharButton() {
+            charButton.text = "Характер: " + Personality.byId(prefs.getString("fox_char", null)).title
+        }
+        charButton.setOnClickListener {
+            val list = Personality.PRESETS
+            val current = list.indexOf(Personality.byId(prefs.getString("fox_char", null)))
+            prefs.edit().putString("fox_char", list[(current + 1) % list.size].id).apply()
+            updateCharButton()
+            // перезапускаем помощника, чтобы характер применился сразу
+            if (Settings.canDrawOverlays(this)) {
+                stopService(Intent(this, FloatingAssistantService::class.java))
+                startService(Intent(this, FloatingAssistantService::class.java))
+            }
+        }
+        updateCharButton()
+        root.addView(charButton)
+        root.addView(TextView(this).apply {
+            text = "Ласковый любит, когда гладят; любопытный изучает экран; игривый носится и охотится; соня много спит; стеснительный сначала отбегает, а потом подкрадывается. Привязанность растёт от ласки и игр и сохраняется."
+            textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 10)
+        })
+        root.addView(TextView(this).apply {
             text = "Напоминания о перерыве"
             textSize = 19f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 18, 0, 4)
         })
