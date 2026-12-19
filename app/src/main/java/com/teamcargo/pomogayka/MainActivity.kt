@@ -51,7 +51,7 @@ class MainActivity : Activity() {
         updateBreakButton()
         root.addView(breakButton)
         root.addView(TextView(this).apply {
-            text = "Питомец предложит сделать паузу на 5 минут. Счётчик учитывает время с включённым экраном, пока Помогайка работает."
+            text = "Питомец предложит сделать паузу на 5 минут. Счётчик учитывает время с разблокированным экраном, пока Помогайка работает. Это оценка времени, а не точная статистика приложений."
             textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 14)
         })
         root.addView(Button(this).apply {
