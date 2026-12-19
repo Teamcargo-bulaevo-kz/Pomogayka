@@ -71,6 +71,7 @@ class FloatingAssistantService : Service() {
     private val timerTask = object : Runnable {
         override fun run() {
             if (breakSeconds > 0) {
+                // Перерыв отсчитывается по реальному времени, даже при выключенном экране.
                 breakSeconds--
                 setPetMood("sleep")
                 if (breakSeconds == 0) {
@@ -83,16 +84,15 @@ class FloatingAssistantService : Service() {
                     }
                 }
             } else if (screenOn && screenUnlocked) {
-                    activeSeconds++
-                    val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
-                    if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
-                    val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
-                    when {
-                        idleFor >= 120 -> setPetMood("sleep")
-                        idleFor >= 60 -> setPetMood("sleepy")
-                        idleFor == 40 || idleFor == 41 -> setPetMood("yawn")
-                        idleFor >= 5 -> setPetMood("idle")
-                    }
+                activeSeconds++
+                val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
+                if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
+                val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
+                when {
+                    idleFor >= 120 -> setPetMood("sleep")
+                    idleFor >= 60 -> setPetMood("sleepy")
+                    idleFor == 40 || idleFor == 41 -> setPetMood("yawn")
+                    idleFor >= 5 -> setPetMood("idle")
                 }
             }
             handler.postDelayed(this, 1000L)
