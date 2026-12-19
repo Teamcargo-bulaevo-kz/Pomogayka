@@ -16,6 +16,10 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.os.Handler
+import android.os.Looper
+import kotlin.random.Random
 import android.animation.PropertyValuesHolder
 import android.widget.TextView
 import android.widget.Toast
@@ -30,6 +34,9 @@ class FloatingAssistantService : Service() {
     private var startX = 0
     private var startY = 0
     private var animator: ObjectAnimator? = null
+    private var moveAnimator: ValueAnimator? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val wanderTask = object : Runnable { override fun run() { wander(); handler.postDelayed(this, 6500L) } }
 
     override fun onCreate() {
         super.onCreate()
@@ -59,6 +66,8 @@ class FloatingAssistantService : Service() {
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
+                        moveAnimator?.cancel()
+                        handler.removeCallbacks(wanderTask)
                         downX = event.rawX; downY = event.rawY
                         startX = params.x; startY = params.y
                         true
@@ -70,6 +79,7 @@ class FloatingAssistantService : Service() {
                         true
                     }
                     MotionEvent.ACTION_UP -> {
+                        handler.postDelayed(wanderTask, 3500L)
                         if (kotlin.math.abs(event.rawX - downX) < 8 && kotlin.math.abs(event.rawY - downY) < 8) toggleHint()
                         true
                     }
@@ -78,12 +88,36 @@ class FloatingAssistantService : Service() {
             }
         }
         windowManager.addView(bubble, params)
+        handler.postDelayed(wanderTask, 4500L)
         animator = ObjectAnimator.ofPropertyValuesHolder(
             bubble,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.10f, 1f),
             PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.10f, 1f),
             PropertyValuesHolder.ofFloat(View.ROTATION, -5f, 5f, -5f)
         ).apply { duration = 2100; repeatCount = ObjectAnimator.INFINITE; interpolator = AccelerateDecelerateInterpolator(); start() }
+    }
+
+    private fun wander() {
+        if (bubble == null || !::params.isInitialized) return
+        val metrics = resources.displayMetrics
+        val maxX = (metrics.widthPixels - 78).coerceAtLeast(24)
+        val maxY = (metrics.heightPixels - 190).coerceAtLeast(180)
+        val fromX = params.x
+        val fromY = params.y
+        val toX = (fromX + Random.nextInt(-115, 116)).coerceIn(16, maxX)
+        val toY = (fromY + Random.nextInt(-75, 76)).coerceIn(120, maxY)
+        moveAnimator?.cancel()
+        moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2400L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { value ->
+                val fraction = value.animatedValue as Float
+                params.x = (fromX + (toX - fromX) * fraction).toInt()
+                params.y = (fromY + (toY - fromY) * fraction).toInt()
+                try { bubble?.let { windowManager.updateViewLayout(it, params) } } catch (_: Exception) { cancel() }
+            }
+            start()
+        }
     }
 
     private fun toggleHint() {
@@ -108,6 +142,8 @@ class FloatingAssistantService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(wanderTask)
+        moveAnimator?.cancel(); moveAnimator = null
         animator?.cancel(); animator = null
         try { hint?.let { windowManager.removeView(it) } } catch (_: Exception) {}
         try { bubble?.let { windowManager.removeView(it) } } catch (_: Exception) {}
