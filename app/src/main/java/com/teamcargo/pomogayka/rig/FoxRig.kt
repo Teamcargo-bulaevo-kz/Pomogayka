@@ -241,7 +241,7 @@ class FoxRig {
         val n1 = noise(time * 0.35f); val n2 = noise(time * 0.29f + 7f); val n3 = noise(time * 0.41f + 3f)
         yaw.target = gx * 0.55f + n1 * 0.06f + shakeYaw * 0.9f
         pitch.target = pi + gy * 0.35f + n2 * 0.05f
-        roll.target = ro + n3 * 1.6f + shakeYaw * 4f
+        roll.target = ro + n3 * 1.6f + shakeYaw * 10f
         if (shakeT >= 0f) { yaw.stiffness = 400f } else yaw.stiffness = 28f
 
         // --- моргание
@@ -268,8 +268,9 @@ class FoxRig {
         if (sniffT >= 0f) { sniffT += dt; if (sniffT > 1.1f) sniffT = -1f }
 
         // --- уши: базовое положение + случайные подёргивания + отклик на поворот головы
-        earL.target = ear + yaw.velocity * 3f
-        earR.target = ear - yaw.velocity * 3f
+        // при отряхивании уши хлопают в противофазе
+        earL.target = ear + yaw.velocity * 3f + shakeYaw * 22f
+        earR.target = ear - yaw.velocity * 3f - shakeYaw * 22f
         nextEarFlick -= dt
         if (nextEarFlick <= 0f) {
             flickEar(Random.nextBoolean())
