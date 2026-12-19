@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.app.KeyguardManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -42,6 +43,7 @@ class FloatingAssistantService : Service() {
     private var moveAnimator: ValueAnimator? = null
     private val handler = Handler(Looper.getMainLooper())
     private var screenOn = true
+    private var screenUnlocked = true
     private var activeSeconds = 0
     private var breakSeconds = 0
     private var reminderShown = false
@@ -52,15 +54,16 @@ class FloatingAssistantService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; setPetMood("sleep") }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; lastInteraction = System.currentTimeMillis(); setPetMood("idle") }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; screenUnlocked = false; setPetMood("sleep") }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; screenUnlocked = false; setPetMood("sleep") }
+                Intent.ACTION_USER_PRESENT -> { screenUnlocked = true; lastInteraction = System.currentTimeMillis(); setPetMood("idle") }
             }
         }
     }
 
     private val timerTask = object : Runnable {
         override fun run() {
-            if (screenOn) {
+            if (screenOn && screenUnlocked) {
                 if (breakSeconds > 0) {
                     breakSeconds--
                     setPetMood("sleep")
@@ -99,9 +102,11 @@ class FloatingAssistantService : Service() {
         startAsForeground()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         screenOn = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        screenUnlocked = !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
