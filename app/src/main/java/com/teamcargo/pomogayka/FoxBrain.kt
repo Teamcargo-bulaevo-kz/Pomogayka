@@ -430,7 +430,7 @@ class FoxBrain(
                 r < 0.68f && energy < 0.6f -> queue += yawn()
                 r < 0.78f -> queue += sniff(Random.nextLong(700, 1200))
                 r < 0.86f -> { // переступить / пересесть
-                    val dx = (if (Random.nextBoolean()) 1 else -1) * petW * Random.nextFloat(0.1f, 0.3f)
+                    val dx = (if (Random.nextBoolean()) 1 else -1) * petW * rndF(0.1f, 0.3f)
                     queue += hop(x + dx, y, run = false); queue += settle()
                 }
                 else -> queue += hold(Random.nextLong(800, 2000)) { view.targetSy = 0.97f; view.smoothing = 3f } // вздох
@@ -488,8 +488,8 @@ class FoxBrain(
 
     /** Ищет внимания: приходит поближе, смотрит на тебя, машет. */
     private fun planSeek() {
-        val tx = dm.widthPixels * Random.nextFloat(0.3f, 0.7f)
-        val ty = dm.heightPixels * Random.nextFloat(0.55f, 0.75f)
+        val tx = dm.widthPixels * rndF(0.3f, 0.7f)
+        val ty = dm.heightPixels * rndF(0.55f, 0.75f)
         queue += travelToCenter(tx, ty, run = false)
         queue += hold(400) { view.face(dm.widthPixels / 2f - foxCX) }
         queue += headTilt(1200)

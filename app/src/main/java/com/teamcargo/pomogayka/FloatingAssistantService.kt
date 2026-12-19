@@ -195,17 +195,9 @@ class FloatingAssistantService : Service() {
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         isDragging = false
                         if (abs(event.rawX - downX) < 8 && abs(event.rawY - downY) < 8) {
-                            val sprite = (view as? PetAvatarView)?.selfAnimated == true
-                            if (sprite) {
-                                // по тапу — случайная реакция: прыжок, привет, игра или разворот
-                                setPetMood("happy")
-                                (view as PetAvatarView).play(listOf("jump", "wave", "stretch", "spin").random())
-                                handler.postDelayed({ if (petMood == "happy") setPetMood("idle") }, 1600L)
-                            } else {
-                                setPetMood("play")
-                                jump()
-                                handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
-                            }
+                            setPetMood("play")
+                            jump()
+                            handler.postDelayed({ if (petMood == "play") setPetMood("idle") }, 1400L)
                             toggleHint()
                         } else {
                             setPetMood("idle")
@@ -257,7 +249,6 @@ class FloatingAssistantService : Service() {
                     params.y += (dy * follow).toInt().let { if (it == 0 && abs(dy) > 1f) if (dy > 0) 1 else -1 else it }
                     val velocityX = params.x - oldX
                     pet.rotation = (velocityX * 1.15f).coerceIn(-12f, 12f)
-                    if (abs(velocityX) > 3) pet.face(velocityX.toFloat())
                     pet.translationY = -((distance * 0.035f).coerceIn(0f, 9f))
                     try {
                         windowManager.updateViewLayout(pet, params)
@@ -312,7 +303,6 @@ class FloatingAssistantService : Service() {
     private fun jump() {
         val pet = bubble ?: return
         setPetMood("happy")
-        if (pet.selfAnimated) { pet.play("jump"); return }
         ObjectAnimator.ofFloat(pet, View.TRANSLATION_Y, 0f, -34f, 0f).apply {
             duration = 520L
             interpolator = AccelerateDecelerateInterpolator()
@@ -328,24 +318,12 @@ class FloatingAssistantService : Service() {
         val maxY = (metrics.heightPixels - petH - 100).coerceAtLeast(180)
         val fromX = params.x
         val fromY = params.y
-        val pet = bubble!!
-        val sprite = pet.selfAnimated
-        // спрайтовый лисёнок пробегает подальше, векторные — как раньше
-        val toX = (fromX + if (sprite) Random.nextInt(-260, 261) else Random.nextInt(-100, 101)).coerceIn(16, maxX)
+        val toX = (fromX + Random.nextInt(-100, 101)).coerceIn(16, maxX)
         val toY = (fromY + Random.nextInt(-65, 66)).coerceIn(120, maxY)
         moveAnimator?.cancel()
-        if (sprite && abs(toX - fromX) < 30) {
-            // стоим на месте — иногда просто играемся или оглядываемся
-            pet.play(listOf("stretch", "spin", "wave").random())
-            return
-        }
-        if (sprite) pet.startRun((toX - fromX).toFloat())
         moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = if (sprite) (abs(toX - fromX) * 7L).coerceIn(900L, 2600L) else 2600L
-            interpolator = if (sprite) android.view.animation.LinearInterpolator() else AccelerateDecelerateInterpolator()
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) { pet.stopRun() }
-            })
+            duration = 2600L
+            interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { value ->
                 val f = value.animatedValue as Float
                 params.x = (fromX + (toX - fromX) * f).toInt()
