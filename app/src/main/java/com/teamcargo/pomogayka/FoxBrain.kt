@@ -133,6 +133,7 @@ class FoxBrain(
 
     private var greeted = false
     private var stepLeft = false
+    private var lastKnead = 0L
 
     fun start() {
         if (running) return
@@ -986,6 +987,11 @@ class FoxBrain(
         // прижимается к руке
         view.targetTilt = ((lastFX - foxCX) / petW * 10f).coerceIn(-8f, 8f)
         view.wagAmp = 10f; view.wagMs = 900; view.breath = 1.4f
+        // от удовольствия «месит» лапками, как котёнок: то одной, то другой
+        if (view.rigged && now - petStart > 1200 && now - lastKnead > 520) {
+            lastKnead = now; stepLeft = !stepLeft
+            view.rigImpulse(if (stepLeft) "stepL" else "stepR")
+        }
         if (energy < 0.35f && now - petStart > 6000) {
             // разомлел и уснул под рукой
             mode = Mode.AUTO; decided = true; interrupt(); planRest()

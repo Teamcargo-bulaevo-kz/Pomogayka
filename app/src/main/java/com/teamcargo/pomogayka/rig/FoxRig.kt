@@ -637,7 +637,7 @@ class FoxRig {
             val r = pawRaised
             if (r > 0.03f) {
                 // мягкая тень от поднятой лапы на грудь и бедро
-                val v = verts[PAW]; val sh = FloatArray(v.size)
+                val v = verts[PAW]; val sh = pawShadow
                 for (i in v.indices) sh[i] = v[i] + if (i % 2 == 0) 3f * r else 6f * r
                 c.drawMeshTinted(PAW, sh, ((alpha * 70 * r).toInt() shl 24) or 0x2A1208)
             }
@@ -646,6 +646,7 @@ class FoxRig {
     }
 
     private val PAW = 10
+    private val pawShadow by lazy { FloatArray(verts[PAW].size) }
 
     private fun drawEye(c: RigCanvas, right: Boolean, alpha: Float) {
         val e = if (right) RigData.EYE_R else RigData.EYE_L

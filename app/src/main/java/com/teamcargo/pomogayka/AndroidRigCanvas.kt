@@ -46,17 +46,18 @@ class AndroidRigCanvas(res: Resources) : RigCanvas {
     }
 
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private var tintColor = 0
+    private var tintColor = -1
 
     override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {
         val c = canvas ?: return
         val b = bitmaps[layer] ?: return
         val l = RigData.LAYERS[layer]
-        if (argb != tintColor) {
-            tintColor = argb
-            tintPaint.colorFilter = PorterDuffColorFilter(argb or (0xFF shl 24), PorterDuff.Mode.SRC_IN)
-            tintPaint.alpha = (argb ushr 24) and 0xFF
+        val rgb = argb and 0xFFFFFF
+        if (rgb != tintColor) {   // фильтр — только при смене цвета, прозрачность меняется без выделения памяти
+            tintColor = rgb
+            tintPaint.colorFilter = PorterDuffColorFilter(rgb or (0xFF shl 24), PorterDuff.Mode.SRC_IN)
         }
+        tintPaint.alpha = (argb ushr 24) and 0xFF
         c.drawBitmapMesh(b, l.meshW, l.meshH, verts, 0, null, 0, tintPaint)
     }
 
