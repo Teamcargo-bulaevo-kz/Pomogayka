@@ -196,6 +196,7 @@ class FoxBrain(
         x = x.coerceIn(0f, maxX); y = y.coerceIn(minY, maxY)
         val ix = x.toInt(); val iy = y.toInt()
         if (ix != shownX || iy != shownY) { shownX = ix; shownY = iy; moveWindow(ix, iy) }
+        view.setWorld(x, y)
         if (now - lastSave > 30_000) { lastSave = now; save() }
     }
 
@@ -249,6 +250,7 @@ class FoxBrain(
         view.showZ = false
         view.expression = null
         view.lookAway()
+        view.crouch = 0f; view.stretch = 0f
     }
 
     /** Смотреть на точку экрана. */
@@ -289,53 +291,91 @@ class FoxBrain(
         val height = if (big) 0.24f else if (run) 0.13f else 0.07f
         val dur = if (big) 640L else if (run) 380L else 470L
         val c = 0.22f
+        // сила приседа/вытягивания: маленький шажок — чуть-чуть, большой прыжок — всем телом
+        val power = if (big) 1f else if (run) 0.8f else 0.5f
         return Step(dur, onStart = {
             fx = x; fy = y; ex = tx.coerceIn(0f, maxX); ey = ty.coerceIn(minY, maxY); landed = false
             if (abs(ex - fx) > 6) view.face(ex - fx)
             view.smoothing = 22f
+            if (view.rigged) {
+                // прыгает живым телом (риг), а не сменой картинок; смотрит, куда прыгает
+                if (!view.isRigFrame) view.setFrame("idle", 120)
+                if (abs(ex - fx) > 6 || abs(ey - fy) > 6) view.lookAt(petW / 2f + (ex - fx) * 1.5f, petH * 0.75f + (ey - fy))
+            }
         }, onUpdate = { u ->
+            val rigged = view.rigged
             when {
-                u < c -> {
+                u < c -> { // подготовка: присел, собрался
                     val k = u / c
-                    view.setFrame("stretch", 90)
                     view.lift = 0f
-                    view.targetSx = 1f + 0.07f * k; view.targetSy = 1f - 0.10f * k; view.targetTilt = 0f
+                    if (rigged) {
+                        view.crouch = power * k * k * (3 - 2 * k); view.stretch = 0f
+                        view.targetSx = 1f; view.targetSy = 1f
+                    } else {
+                        view.setFrame("stretch", 90)
+                        view.targetSx = 1f + 0.07f * k; view.targetSy = 1f - 0.10f * k
+                    }
+                    view.targetTilt = 0f
                 }
-                u < 1f - c -> {
+                u < 1f - c -> { // полёт: вытянулся, уши и хвост тянутся следом
                     val k = (u - c) / (1f - 2 * c)
                     val e = k * k * (3 - 2 * k)
                     x = fx + (ex - fx) * e; y = fy + (ey - fy) * e
-                    view.setFrame("jump", 80)
                     view.lift = height * sin(PI.toFloat() * k)
-                    view.targetSx = 0.96f; view.targetSy = 1.05f
+                    if (rigged) {
+                        view.crouch = 0f
+                        view.stretch = power * sin(PI.toFloat() * min(1f, k * 1.25f))
+                        view.targetSx = 0.99f; view.targetSy = 1.02f
+                    } else {
+                        view.setFrame("jump", 80)
+                        view.targetSx = 0.96f; view.targetSy = 1.05f
+                    }
                     view.targetTilt = -9f + 18f * k
                 }
-                else -> {
+                else -> { // приземление: амортизирует, тело пружинит
                     val k = (u - (1f - c)) / c
                     x = ex; y = ey; view.lift = 0f
                     if (!landed) { landed = true; if (dust || big) view.puff() }
-                    view.setFrame("stretch", 90)
                     val s = sin(PI.toFloat() * k)
-                    view.targetSx = 1f + 0.08f * s; view.targetSy = 1f - 0.12f * s; view.targetTilt = 0f
+                    if (rigged) {
+                        view.stretch = 0f; view.crouch = power * 1.1f * s
+                        view.targetSx = 1f; view.targetSy = 1f
+                    } else {
+                        view.setFrame("stretch", 90)
+                        view.targetSx = 1f + 0.08f * s; view.targetSy = 1f - 0.12f * s
+                    }
+                    view.targetTilt = 0f
                 }
             }
+            if (u >= 1f) { view.crouch = 0f; view.stretch = 0f }
         })
     }
 
     /** Прыжок на месте (подскок от радости). */
-    private fun bounce(height: Float = 0.16f, ms: Long = 560L) = Step(ms, onStart = { view.smoothing = 22f }, onUpdate = { u ->
-        when {
+    private fun bounce(height: Float = 0.16f, ms: Long = 560L) = Step(ms, onStart = {
+        view.smoothing = 22f
+        if (view.rigged && !view.isRigFrame) view.setFrame("happy", 120)
+    }, onUpdate = { u ->
+        if (view.rigged) {
+            when {
+                u < 0.2f -> { val k = u / 0.2f; view.lift = 0f; view.crouch = 0.9f * k; view.stretch = 0f }
+                u < 0.8f -> { val k = (u - 0.2f) / 0.6f; view.lift = height * sin(PI.toFloat() * k); view.crouch = 0f; view.stretch = sin(PI.toFloat() * min(1f, k * 1.2f)) }
+                else -> { val k = (u - 0.8f) / 0.2f; view.lift = 0f; view.setFrame("happy", 120); view.stretch = 0f; view.crouch = 0.9f * sin(PI.toFloat() * k) }
+            }
+        } else when {
             u < 0.2f -> { view.lift = 0f; view.targetSy = 0.88f; view.targetSx = 1.08f }
             u < 0.8f -> { val k = (u - 0.2f) / 0.6f; view.setFrame("jump", 80); view.lift = height * sin(PI.toFloat() * k); view.targetSy = 1.06f; view.targetSx = 0.95f }
             else -> { view.lift = 0f; view.setFrame("happy", 120); view.targetSy = 0.9f; view.targetSx = 1.06f }
         }
-        if (u >= 1f) { view.lift = 0f; view.targetSy = 1f; view.targetSx = 1f }
+        if (u >= 1f) { view.lift = 0f; view.targetSy = 1f; view.targetSx = 1f; view.crouch = 0f; view.stretch = 0f }
     })
 
     /** Сесть после передвижения. */
     private fun settle(frame: String = "idle") = Step(380, onStart = {
         view.setFrame(frame, 280); view.lift = 0f; view.smoothing = 9f
         view.targetSx = 1f; view.targetSy = 1f; view.targetTilt = 0f
+        view.crouch = 0f; view.stretch = 0f
+        view.lookAway()
     })
 
     private fun pause(ms: Long) = Step(ms, onStart = { if (ms > 220) view.setFrame("idle", 160) })
@@ -410,11 +450,18 @@ class FoxBrain(
     })
 
     private fun wiggle(ms: Long) = Step(ms, onStart = {
-        view.setFrame("stretch", 180); view.smoothing = 30f; view.wagAmp = 16f; view.wagMs = 360
+        view.smoothing = 30f; view.wagAmp = 16f; view.wagMs = 360
+        if (view.rigged) {
+            // охотничья стойка: прижался к земле, уши вперёд, взгляд прикован к «добыче»
+            if (!view.isRigFrame) view.setFrame("idle", 160)
+            view.expression = "curious"
+            view.lookAt(petW / 2f + view.facing * petW * 1.6f, petH * 0.95f)
+        } else view.setFrame("stretch", 180)
     }, onUpdate = { u ->
         // попой вертит перед прыжком, как котёнок на охоте
-        view.targetSx = 1.04f + 0.03f * sin(u * ms / 1000f * 2f * PI.toFloat() * 5f)
-        view.targetSy = 0.94f
+        val w = sin(u * ms / 1000f * 2f * PI.toFloat() * 5f)
+        if (view.rigged) { view.crouch = 0.75f + 0.08f * w; view.targetSx = 1f + 0.015f * w; view.targetSy = 1f }
+        else { view.targetSx = 1.04f + 0.03f * w; view.targetSy = 0.94f }
     })
 
     // =====================================================================
@@ -915,7 +962,11 @@ class FoxBrain(
         mode = Mode.CARRY
         carryStart = now
         carryVX = 0f; swing = 0f; swingV = 0f
-        view.setFrame("jump", 200)
+        if (view.rigged) {
+            // за шкирку: тело вытянулось и поджало лапки, уши и хвост болтаются по инерции
+            if (!view.isRigFrame) view.setFrame("idle", 160)
+            view.expression = "surprised"; view.stretch = 0.55f; view.crouch = 0f
+        } else view.setFrame("jump", 200)
         view.smoothing = 30f
         view.lift = 0.08f
         view.rigImpulse("startle")
@@ -944,7 +995,11 @@ class FoxBrain(
         // плюх — приземлился
         queue += Step(200, onStart = { view.smoothing = 22f; view.targetTilt = 0f }, onUpdate = { u ->
             view.lift = 0.08f * (1f - u * u)
-            if (u >= 1f) { view.lift = 0f; view.puff(); view.setFrame("stretch", 100); view.targetSy = 0.86f; view.targetSx = 1.1f }
+            if (u >= 1f) {
+                view.lift = 0f; view.puff(); view.stretch = 0f
+                if (view.rigged) { view.crouch = 1f; view.expression = null }
+                else { view.setFrame("stretch", 100); view.targetSy = 0.86f; view.targetSx = 1.1f }
+            }
         })
         queue += settle()
         if (now - carryStart > 5000 && character.shyness > 0.5f) {

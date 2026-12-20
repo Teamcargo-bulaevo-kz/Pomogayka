@@ -64,6 +64,22 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     fun lookAway() { lookView = null }
     /** Смотреть прямо на пользователя. */
     fun lookAtUser() { lookView = floatArrayOf(Float.NaN, Float.NaN) }
+    /** Риг доступен: прыжки и стойки делаются деформацией тела, а не сменой картинок. */
+    val rigged: Boolean get() = rigCanvas != null
+    /** Текущий кадр рисуется ригом. */
+    val isRigFrame: Boolean get() = rigged && rigFrames.containsKey(frame)
+    /** Присед 0..1 и вытягивание 0..1 (только для рига). */
+    var crouch = 0f
+    var stretch = 0f
+    private var worldX = Float.NaN
+    private var worldY = 0f
+    private var prevMX = Float.NaN
+    private var prevMY = 0f
+    private var velX = 0f
+    private var velY = 0f
+    /** Положение окна на экране — по нему риг считает инерцию ушей, головы и хвоста. */
+    fun setWorld(x: Float, y: Float) { worldX = x; worldY = y }
+
     /** Разовое движение рига: yawn, shake, startle, flick, blink, step. */
     fun rigImpulse(name: String) { rig.impulse(name) }
 
@@ -244,6 +260,19 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             rig.wagAmpOverride = curWagAmp * 1.1f
             rig.wagHzOverride = 1000f / wagMs.coerceAtLeast(120L)
             rig.breathBoost = breath
+            rig.crouch = crouch; rig.stretch = stretch
+            // скорость тела на экране (окно + подъём в прыжке) -> в пространство рига
+            val mx = if (worldX.isNaN()) 0f else worldX
+            val my = (if (worldX.isNaN()) 0f else worldY) - lift * w
+            if (!prevMX.isNaN() && dt > 0f) {
+                val kv = 1f - exp(-28f * dt)
+                velX += ((mx - prevMX) / dt - velX) * kv
+                velY += ((my - prevMY) / dt - velY) * kv
+            }
+            prevMX = mx; prevMY = my
+            val toRig = 400f / w
+            rig.motionVX = velX * toRig * (if (flip >= 0f) 1f else -1f)
+            rig.motionVY = velY * toRig
             rig.update(dt)
             if (frame == "sleep" || prevFrame == "sleep") sleepRig.update(dt)
         }

@@ -68,6 +68,16 @@ class FoxRig {
     var wagHzOverride = -1f
     /** Сила дыхания от мозга: 1 — спокойно, 2+ — запыхался (часто дышит открытым ртом). */
     var breathBoost = 1f
+    /** Присед 0..1: подготовка к прыжку, приземление, охотничья стойка. */
+    var crouch = 0f
+    /** Вытягивание 0..1: тело в полёте (лапы поджаты, корпус вытянут). */
+    var stretch = 0f
+    /**
+     * Скорость перемещения персонажа в пространстве рига (ед./с; x — с учётом разворота, y вниз).
+     * От неё уши, голова и хвост двигаются по инерции: отстают при разгоне, догоняют при остановке.
+     */
+    var motionVX = 0f
+    var motionVY = 0f
 
     // ------------------------------------------------------------------ пружины
     private val yaw = Spring(0f, 28f, 0.9f)
@@ -90,6 +100,13 @@ class FoxRig {
     private val pawL = Spring(0f, 260f, 0.7f)
     private val pawR = Spring(0f, 260f, 0.7f)
     private val breathAmp = Spring(1f, 4f, 1f)
+    private val crouchS = Spring(0f, 1400f, 0.45f)      // мягкая пружина: после приземления тело «доигрывает»
+    private val stretchS = Spring(0f, 1200f, 0.6f)
+    private val lagX = Spring(0f, 90f, 0.42f)          // инерция головы и груди
+    private val lagY = Spring(0f, 110f, 0.42f)
+    private val tailDrag = Spring(0f, 45f, 0.55f)      // хвост тянется следом за движением
+    private var prevVX = 0f
+    private var prevVY = 0f
 
     // ------------------------------------------------------------------ состояние жизни
     private var time = 0f
@@ -297,10 +314,33 @@ class FoxRig {
         tailHz += (tailHzTarget - tailHz) * min(1f, dt * 2f)
         tailPhase = (tailPhase + dt * tailHz * 2f * PI.toFloat()) % (2f * PI.toFloat() * 100f)
 
+        // --- тело в движении: присед/вытягивание и инерция (перекрывающееся действие)
+        crouchS.target = crouch.coerceIn(0f, 1.2f)
+        stretchS.target = stretch.coerceIn(0f, 1.2f)
+        val dvx = (motionVX - prevVX).coerceIn(-1500f, 1500f)
+        val dvy = (motionVY - prevVY).coerceIn(-1500f, 1500f)
+        prevVX = motionVX; prevVY = motionVY
+        // голова и грудь «не успевают» за разгоном тела и потом догоняют с затухающим покачиванием
+        lagX.velocity -= dvx * 0.06f
+        lagY.velocity -= dvy * 0.06f
+        // уши по инерции хлопают вниз при толчке и при приземлении, расходятся при рывке вбок;
+        // на скорости их прижимает встречным воздухом
+        val speed = hypot(motionVX, motionVY)
+        earL.velocity += abs(dvy) * 0.16f + dvx * 0.08f
+        earR.velocity += abs(dvy) * 0.16f - dvx * 0.08f
+        val wind = min(speed * 0.014f, 16f) + crouchS.value * 8f
+        earL.target += wind; earR.target += wind
+        // хвост развевается позади, при рывке его «закидывает»
+        tailDrag.target = (-motionVX * 0.03f + motionVY * 0.02f).coerceIn(-38f, 38f)
+        tailDrag.velocity -= dvx * 0.12f
+        // в приседе голова чуть опущена, в полёте — тянется вперёд-вверх
+        pitch.target += 0.12f * crouchS.value - 0.16f * stretchS.value
+
         for (s in springs) s.update(dt)
     }
 
-    private val springs = listOf(yaw, pitch, roll, lean, earL, earR, lidL, lidR, lower, brow, sad, lookX, lookY, pupil, mouth, tailBase, tailAmp, pawL, pawR)
+    private val springs = listOf(yaw, pitch, roll, lean, earL, earR, lidL, lidR, lower, brow, sad, lookX, lookY, pupil, mouth, tailBase, tailAmp, pawL, pawR,
+        crouchS, stretchS, lagX, lagY, tailDrag)
 
     // ------------------------------------------------------------------ геометрия
     private val tmp = FloatArray(2)
@@ -319,6 +359,20 @@ class FoxRig {
             val foot = ((y - 325f) / 40f).coerceIn(0f, 1f)
             dy -= (pawL.value * gl + pawR.value * gr) * 9f * foot
         }
+        // присед: корпус оседает к земле и раздаётся вширь; вытягивание: тянется вверх, сужается,
+        // лапы поджимаются к животу. Опора (низ лап, y≈392) остаётся на месте.
+        val cr = crouchS.value; val st = stretchS.value
+        if (cr != 0f || st != 0f) {
+            val above = (392f - y).coerceAtLeast(0f)
+            // вес тела: верх оседает сильнее, чем лапы (квадратично по высоте)
+            val hk = above / 200f
+            dy += above * (0.15f * cr * (0.6f + 0.4f * hk) - 0.12f * st)
+            dx += (x - 178f) * (0.10f * cr - 0.06f * st) * min(1f, above / 120f)
+            if (y > 290f) dy -= st * 24f * ((y - 290f) / 102f).coerceIn(0f, 1f)
+        }
+        // инерция: чем выше точка, тем сильнее она отстаёт
+        val hl = h.pow(1.5f) * 0.6f
+        dx += lagX.value * hl; dy += lagY.value * hl
         out[0] = x + dx; out[1] = y + dy
     }
 
@@ -391,7 +445,7 @@ class FoxRig {
         val ca = cos(a); val sa = sin(a)
         val rx = cx + (nx - cx) * ca - (ny - cy) * sa
         val ry = cy + (nx - cx) * sa + (ny - cy) * ca
-        out[0] = rx + neckOff[0]; out[1] = ry + neckOff[1] - breath * 0.9f
+        out[0] = rx + neckOff[0] + lagX.value * 0.5f; out[1] = ry + neckOff[1] - breath * 0.9f + lagY.value * 0.5f
     }
 
     private fun earWarp(left: Boolean, x: Float, y: Float, out: FloatArray) {
@@ -411,7 +465,7 @@ class FoxRig {
         val t = (hypot(x - rx, y - ry) / 150f).coerceIn(0f, 1.2f)
         val wave = tailAmp.value * sin(tailPhase - 1.7f * t) * (0.25f + 0.75f * t)
         val drift = 3f * sin(time * 0.37f) * t
-        val deg = tailBase.value * t + wave + drift - lean.value * 6f * t
+        val deg = tailBase.value * t + wave + drift - lean.value * 6f * t + tailDrag.value * t * (0.6f + 0.4f * t)
         val a = deg * PI.toFloat() / 180f
         val ca = cos(a); val sa = sin(a)
         bodyWarp(rx, ry, tmp)

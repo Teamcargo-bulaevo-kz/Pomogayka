@@ -14,6 +14,9 @@ import java.awt.geom.Area
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
 import javax.imageio.ImageIO
 
 /** Программная отрисовка сеток (на телефоне это делает Canvas.drawBitmapMesh). */
@@ -110,6 +113,46 @@ fun showcase(rig: FoxRig, t: Float, prev: Float): String {
     }
 }
 
+/** Сцена «движение»: те же фазы прыжка, что в FoxBrain.hop (присед → полёт → приземление). */
+class HopSim {
+    var x = 0f; var lift = 0f; var label = ""
+    private data class Hop(val t0: Float, val dur: Float, val dx: Float, val h: Float, val power: Float, val name: String)
+    private val hops = ArrayList<Hop>()
+    init {
+        var t = 1.0f; var px = 0f
+        fun add(dur: Float, dx: Float, h: Float, p: Float, n: String, gap: Float) { hops += Hop(t, dur, dx, h, p, n); t += dur + gap; px += dx }
+        repeat(3) { add(0.47f, 200f, 0.07f, 0.5f, "шагает", 0.15f) }
+        t += 0.8f
+        repeat(3) { add(0.38f, 380f, 0.13f, 0.8f, "бежит", 0.0f) }
+        t += 0.9f
+        add(0.64f, 0f, 0.24f, 1f, "подскок от радости", 0.8f)
+        add(0.64f, -600f, 0.24f, 1f, "большой прыжок", 0.6f)
+    }
+    val total get() = hops.last().let { it.t0 + it.dur + 1.5f }
+    fun update(t: Float, rig: FoxRig) {
+        var base = 0f
+        rig.crouch = 0f; rig.stretch = 0f; lift = 0f; label = "сидит"
+        for (h in hops) {
+            if (t < h.t0) break
+            val u = (t - h.t0) / h.dur
+            if (u >= 1f) { base += h.dx; continue }
+            label = h.name
+            val c = 0.22f
+            when {
+                u < c -> { val k = u / c; rig.crouch = h.power * k * k * (3 - 2 * k) }
+                u < 1f - c -> {
+                    val k = (u - c) / (1f - 2 * c); val e = k * k * (3 - 2 * k)
+                    base += h.dx * e; lift = h.h * sin(PI.toFloat() * k)
+                    rig.stretch = h.power * sin(PI.toFloat() * min(1f, k * 1.25f))
+                }
+                else -> { val k = (u - (1f - c)) / c; base += h.dx; rig.crouch = h.power * 1.1f * sin(PI.toFloat() * k) }
+            }
+            break
+        }
+        x = base
+    }
+}
+
 fun main(args: Array<String>) {
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
@@ -120,23 +163,39 @@ fun main(args: Array<String>) {
     val sleep = SleepRig()
     val layers = RigData.LAYERS.map { ImageIO.read(File(layersDir, "rig_${it.name}.png")) }
     val rig = FoxRig()
+    val hop = HopSim()
     val n = (seconds * fps).toInt()
     var prev = -1f
+    var px = 0f; var py = 0f
     for (f in 0..n) {
         val t = f.toFloat() / fps
-        val label = if (scene == "sleep") "спит: дыхание, уши, сны" else showcase(rig, t, prev)
+        val label = when (scene) {
+            "sleep" -> "спит: дыхание, уши, сны"
+            "hop" -> { hop.update(t, rig); hop.label }
+            else -> showcase(rig, t, prev)
+        }
         prev = t
+        if (scene == "hop") {
+            val ny = -hop.lift * 400f
+            rig.motionVX = (hop.x - px) * fps; rig.motionVY = (ny - py) * fps
+            px = hop.x; py = ny
+        }
         if (scene == "sleep") sleep.update(1f / fps) else rig.update(1f / fps)
         if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
         val size = (400 * scale).toInt()
-        val img = BufferedImage(size, size + (24 * scale).toInt(), BufferedImage.TYPE_INT_ARGB)
+        val wide = if (scene == "hop") (5.6 * size).toInt() else size
+        val top = if (scene == "hop") (130 * scale).toInt() else 0
+        val img = BufferedImage(wide, size + top + (24 * scale).toInt(), BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
-        g.color = Color(0, 0, 0, 40); g.fillOval((size * 0.25).toInt(), (size * 0.955).toInt(), (size * 0.6).toInt(), (size * 0.05).toInt())
-        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), (size + 18 * scale).toInt())
+        val ox = if (scene == "hop") (40 + px) * scale else 0.0
+        val sh = if (scene == "hop") (1.0 - hop.lift * 2.2).coerceIn(0.35, 1.0) else 1.0
+        g.color = Color(0, 0, 0, (40 * sh).toInt()); g.fillOval((ox + size * (0.55 - 0.3 * sh)).toInt(), top + (size * 0.955).toInt(), (size * 0.6 * sh).toInt(), (size * 0.05).toInt())
+        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), top + (size + 18 * scale).toInt())
         g.scale(scale, scale)
+        if (scene == "hop") g.translate(40.0 + px, 130.0 + py)
         if (scene == "sleep") sleep.draw(J2DCanvas(g, layers)) else rig.draw(J2DCanvas(g, layers))
         g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(f)))
