@@ -28,7 +28,7 @@ import kotlin.math.sin
  * Сам вид отвечает за «живые мелочи»: дыхание, моргание, плавную смену поз (перетекание кадров),
  * сглаживание трансформаций, разворот «как 3D», тень, пыль при приземлении и Zzz во сне.
  *
- * Котик и собачка остаются векторными и управляются старым способом через [setMood].
+ * Котик и собачка — объёмная векторная графика (градиенты, блики, мимика), управляются через [setMood].
  */
 class PetAvatarView(context: Context, private val pet: String) : View(context) {
     companion object {
@@ -348,54 +348,129 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     }
 
     private fun drawVector(canvas: Canvas) {
-        val s = width / 100f
-        canvas.save(); canvas.translate(0f, (height - width).toFloat()); canvas.scale(s, s)
-        val white=0xFFFFF7E8.toInt(); val dark=0xFF49372F.toInt(); val pink=0xFFF18F91.toInt()
+        val scale = width / 100f
+        canvas.save()
+        canvas.translate(0f, (height - width).toFloat())
+        canvas.scale(scale, scale)
+
+        val dark = 0xFF49372F.toInt()
+        val white = 0xFFFFF8EE.toInt()
+        val pink = 0xFFF18F91.toInt()
+        val softPink = 0xFFFFB8B5.toInt()
         val sleeping = mood == "sleep"
         val yawning = mood == "yawn"
         val blinking = mood == "blink"
         val tired = mood == "tired" || mood == "sleepy" || sleeping || yawning
-        val excited = mood == "happy" || mood == "play"
+        val happy = mood == "happy" || mood == "play"
+        val gp = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        fun gradientOval(cx: Float, cy: Float, rx: Float, ry: Float, light: Int, base: Int, darkEdge: Int) {
+            gp.style = Paint.Style.FILL
+            gp.shader = android.graphics.RadialGradient(
+                cx - rx * 0.28f, cy - ry * 0.32f, max(rx, ry) * 1.35f,
+                intArrayOf(light, base, darkEdge), floatArrayOf(0f, 0.62f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawOval(cx-rx, cy-ry, cx+rx, cy+ry, gp)
+            gp.shader = null
+        }
+        fun gradientCircle(cx: Float, cy: Float, r: Float, light: Int, base: Int, edge: Int) {
+            gradientOval(cx, cy, r, r, light, base, edge)
+        }
+        fun stroke(points: FloatArray, color: Int, width: Float = 1.8f) {
+            gp.shader = null
+            gp.color = color
+            gp.style = Paint.Style.STROKE
+            gp.strokeWidth = width
+            gp.strokeCap = Paint.Cap.ROUND
+            gp.strokeJoin = Paint.Join.ROUND
+            val path = Path()
+            path.moveTo(points[0], points[1])
+            var i = 2
+            while (i + 1 < points.size) { path.lineTo(points[i], points[i+1]); i += 2 }
+            canvas.drawPath(path, gp)
+            gp.style = Paint.Style.FILL
+        }
+        fun eye(x: Float, y: Float, iris: Int) {
+            if (tired || blinking) {
+                stroke(floatArrayOf(x-5f,y, x-2f,y-1.5f, x+2f,y-1.5f, x+5f,y), dark, 2.2f)
+            } else {
+                gradientOval(x, y, 5.2f, if (happy) 7.4f else 6.5f, 0xFFFFFFFF.toInt(), iris, 0xFF30251F.toInt())
+                oval(canvas, x, y+1f, 2.4f, 4.4f, 0xFF211B1A.toInt())
+                circle(canvas, x-1.5f, y-2.2f, 1.8f, white)
+                circle(canvas, x+1.6f, y+2f, 0.8f, 0xFFFFD9B7.toInt())
+            }
+        }
+
+        // Тень и маленькое туловище, чтобы персонаж выглядел объёмнее.
+        oval(canvas, 50f, 94f, 27f, 5f, 0x26000000)
         when (pet) {
             "cat" -> {
-                triangle(canvas,arrayOf(16f,42f,22f,5f,45f,30f),0xFF9C9AA8.toInt())
-                triangle(canvas,arrayOf(55f,30f,79f,5f,84f,44f),0xFF9C9AA8.toInt())
-                triangle(canvas,arrayOf(24f,30f,26f,15f,39f,30f),pink)
-                triangle(canvas,arrayOf(61f,30f,75f,15f,77f,32f),pink)
-                circle(canvas,50f,53f,38f,0xFFB9B7C4.toInt())
-                if (tired || blinking) { oval(canvas,35f,53f,5f,2f,dark); oval(canvas,65f,53f,5f,2f,dark) }
-                else { oval(canvas,35f,53f,4f,if (excited) 7f else 6f,dark); oval(canvas,65f,53f,4f,if (excited) 7f else 6f,dark); circle(canvas,36f,51f,1.5f,white); circle(canvas,66f,51f,1.5f,white) }
-                circle(canvas,50f,65f,4f,pink)
-                if (yawning) oval(canvas,50f,73f,5f,8f,dark) else oval(canvas,50f,73f,2f,5f,dark)
-                circle(canvas,26f,67f,6f,0xFFFFB7B4.toInt()); circle(canvas,74f,67f,6f,0xFFFFB7B4.toInt())
+                gradientOval(50f, 88f, 24f, 16f, 0xFFE9E7F0.toInt(), 0xFFAAA9B8.toInt(), 0xFF777887.toInt())
+                gradientOval(17f, 51f, 12f, 27f, 0xFFD0CEDB.toInt(), 0xFF8E8D9D.toInt(), 0xFF656575.toInt())
+                gradientOval(83f, 51f, 12f, 27f, 0xFFD0CEDB.toInt(), 0xFF8E8D9D.toInt(), 0xFF656575.toInt())
+                triangle(canvas, arrayOf(12f,43f,22f,5f,46f,31f), 0xFF9C9BAA.toInt())
+                triangle(canvas, arrayOf(54f,31f,78f,5f,89f,43f), 0xFF9C9BAA.toInt())
+                triangle(canvas, arrayOf(22f,31f,25f,15f,39f,31f), 0xFFF5A5B0.toInt())
+                triangle(canvas, arrayOf(62f,31f,76f,15f,79f,31f), 0xFFF5A5B0.toInt())
+                gradientCircle(50f, 55f, 39f, 0xFFF4F2F8.toInt(), 0xFFB9B8C7.toInt(), 0xFF777887.toInt())
+                gradientOval(50f, 69f, 23f, 16f, white, 0xFFF0EDF0.toInt(), 0xFFCCC8D0.toInt())
+                eye(35f, 53f, 0xFF77A99A.toInt()); eye(65f, 53f, 0xFF77A99A.toInt())
+                circle(canvas, 26f, 68f, 7f, softPink); circle(canvas, 74f, 68f, 7f, softPink)
+                triangle(canvas, arrayOf(46f,66f,54f,66f,50f,71f), pink)
+                stroke(floatArrayOf(50f,71f,50f,75f,46f,77f), dark, 1.5f)
+                stroke(floatArrayOf(50f,75f,54f,77f), dark, 1.5f)
+                stroke(floatArrayOf(31f,69f,18f,66f), 0xFF777887.toInt(), 1.1f)
+                stroke(floatArrayOf(31f,73f,17f,74f), 0xFF777887.toInt(), 1.1f)
+                stroke(floatArrayOf(69f,69f,82f,66f), 0xFF777887.toInt(), 1.1f)
+                stroke(floatArrayOf(69f,73f,83f,74f), 0xFF777887.toInt(), 1.1f)
+                if (yawning) oval(canvas,50f,80f,5f,7f,0xFF6B3542.toInt())
+                // Маленький ошейник с подвеской.
+                stroke(floatArrayOf(32f,85f,50f,91f,68f,85f), 0xFF8C83B8.toInt(), 3f)
+                circle(canvas, 50f, 91f, 3f, 0xFFFFD36B.toInt())
             }
             "dog" -> {
-                oval(canvas,16f,52f,15f,29f,0xFF9A633D.toInt()); oval(canvas,84f,52f,15f,29f,0xFF9A633D.toInt())
-                circle(canvas,50f,53f,39f,0xFFDCA66D.toInt()); oval(canvas,50f,70f,21f,16f,white)
-                if (tired || blinking) { oval(canvas,35f,51f,5f,2f,dark); oval(canvas,65f,51f,5f,2f,dark) }
-                else { oval(canvas,35f,51f,4f,6f,dark); oval(canvas,65f,51f,4f,6f,dark); circle(canvas,36f,49f,1.5f,white); circle(canvas,66f,49f,1.5f,white) }
-                circle(canvas,50f,67f,5f,dark)
-                if (yawning) oval(canvas,50f,78f,5f,7f,dark) else oval(canvas,50f,77f,2f,4f,dark)
-                circle(canvas,26f,68f,6f,0xFFFFB7B4.toInt()); circle(canvas,74f,68f,6f,0xFFFFB7B4.toInt())
+                gradientOval(50f, 88f, 25f, 17f, 0xFFFFD9A5.toInt(), 0xFFC78B55.toInt(), 0xFF8E5738.toInt())
+                gradientOval(17f, 52f, 14f, 30f, 0xFFD99A68.toInt(), 0xFF9B603F.toInt(), 0xFF68412F.toInt())
+                gradientOval(83f, 52f, 14f, 30f, 0xFFD99A68.toInt(), 0xFF9B603F.toInt(), 0xFF68412F.toInt())
+                gradientCircle(50f, 55f, 39f, 0xFFFFE0B2.toInt(), 0xFFDCA66D.toInt(), 0xFF98603C.toInt())
+                gradientOval(50f, 72f, 23f, 17f, white, 0xFFF0D9BD.toInt(), 0xFFD1A987.toInt())
+                eye(35f, 52f, 0xFF8B6548.toInt()); eye(65f, 52f, 0xFF8B6548.toInt())
+                circle(canvas, 25f, 68f, 6f, softPink); circle(canvas, 75f, 68f, 6f, softPink)
+                gradientOval(50f, 68f, 7f, 5f, 0xFF55505A.toInt(), 0xFF29252B.toInt(), 0xFF17151A.toInt())
+                stroke(floatArrayOf(50f,72f,50f,77f,44f,79f), dark, 1.7f)
+                stroke(floatArrayOf(50f,77f,56f,79f), dark, 1.7f)
+                if (yawning) oval(canvas,50f,81f,5f,7f,0xFF71394A.toInt())
+                // Светлая отметина на лбу и мягкие блики на ушах.
+                gradientOval(50f, 30f, 8f, 17f, 0xFFFFE8CC.toInt(), 0x55FFFFFF, 0x00FFFFFF)
+                stroke(floatArrayOf(32f,85f,50f,91f,68f,85f), 0xFF5F9F9A.toInt(), 3f)
+                circle(canvas, 50f, 91f, 3f, 0xFFFFD36B.toInt())
             }
             else -> {
-                triangle(canvas,arrayOf(13f,48f,24f,5f,47f,34f),0xFFE87932.toInt())
-                triangle(canvas,arrayOf(53f,34f,78f,5f,88f,49f),0xFFE87932.toInt())
-                triangle(canvas,arrayOf(23f,35f,26f,17f,39f,33f),0xFFFFD0A0.toInt())
-                triangle(canvas,arrayOf(61f,33f,76f,17f,79f,36f),0xFFFFD0A0.toInt())
-                circle(canvas,50f,55f,38f,0xFFEF8B3F.toInt()); oval(canvas,50f,70f,22f,15f,0xFFFFE8C8.toInt())
-                if (tired) { oval(canvas,35f,53f,5f,2f,dark); oval(canvas,65f,53f,5f,2f,dark) }
-                else { oval(canvas,35f,53f,4f,if (mood=="happy") 7f else 6f,dark); oval(canvas,65f,53f,4f,if (mood=="happy") 7f else 6f,dark) }
-                circle(canvas,50f,68f,4f,dark)
-                if (yawning) oval(canvas,50f,77f,5f,8f,dark) else oval(canvas,50f,76f,2f,4f,dark)
-                circle(canvas,25f,68f,6f,0xFFFFB7B4.toInt()); circle(canvas,75f,68f,6f,0xFFFFB7B4.toInt())
+                gradientOval(50f, 88f, 24f, 16f, 0xFFFFD4A0.toInt(), 0xFFCF6F32.toInt(), 0xFF8F4328.toInt())
+                triangle(canvas, arrayOf(12f,45f,23f,4f,47f,32f), 0xFFE87932.toInt())
+                triangle(canvas, arrayOf(53f,32f,78f,4f,89f,45f), 0xFFE87932.toInt())
+                triangle(canvas, arrayOf(22f,33f,26f,15f,40f,32f), 0xFFFFD0A0.toInt())
+                triangle(canvas, arrayOf(61f,32f,76f,15f,79f,33f), 0xFFFFD0A0.toInt())
+                gradientCircle(50f, 55f, 39f, 0xFFFFC27D.toInt(), 0xFFEF8B3F.toInt(), 0xFF9D4D2D.toInt())
+                gradientOval(50f, 71f, 23f, 16f, white, 0xFFFFE8C8.toInt(), 0xFFD9A878.toInt())
+                eye(35f, 53f, 0xFF75A9A1.toInt()); eye(65f, 53f, 0xFF75A9A1.toInt())
+                circle(canvas, 25f, 68f, 6f, softPink); circle(canvas, 75f, 68f, 6f, softPink)
+                triangle(canvas, arrayOf(46f,67f,54f,67f,50f,72f), dark)
+                stroke(floatArrayOf(50f,72f,50f,77f,45f,79f), dark, 1.6f)
+                stroke(floatArrayOf(50f,77f,55f,79f), dark, 1.6f)
+                if (yawning) oval(canvas,50f,81f,5f,7f,0xFF71394A.toInt())
             }
         }
+
         if (sleeping) {
-            color(0xFF6D5148.toInt()); p.textSize=15f; canvas.drawText("z",72f,18f,p); canvas.drawText("Z",82f,8f,p)
+            color(0xFF6D5148.toInt()); p.textSize=15f
+            canvas.drawText("z",72f,18f,p); canvas.drawText("Z",82f,8f,p)
         }
-        if (mood == "play" || mood == "happy") {
-            color(0xFFFFC85A.toInt()); circle(canvas,12f,24f,3f,p.color); circle(canvas,88f,27f,2.5f,p.color)
+        if (happy) {
+            color(0xFFFFC85A.toInt())
+            circle(canvas,12f,24f,3f,p.color); circle(canvas,88f,27f,2.5f,p.color)
+            circle(canvas,18f,36f,1.4f,p.color)
         }
         canvas.restore()
     }

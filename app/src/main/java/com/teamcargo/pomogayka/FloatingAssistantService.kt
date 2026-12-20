@@ -79,28 +79,30 @@ class FloatingAssistantService : Service() {
 
     private val timerTask = object : Runnable {
         override fun run() {
-            if (screenOn && screenUnlocked) {
-                if (breakSeconds > 0) {
-                    breakSeconds--
-                    if (brain == null) setPetMood("sleep")
-                    if (breakSeconds == 0) {
-                        activeSeconds = 0
-                        reminderShown = false
+            if (breakSeconds > 0) {
+                // Перерыв отсчитывается по реальному времени, даже при выключенном экране.
+                breakSeconds--
+                if (brain == null) setPetMood("sleep")
+                if (breakSeconds == 0) {
+                    activeSeconds = 0
+                    reminderShown = false
+                    if (screenOn && screenUnlocked) {
                         brain?.onBreakOver() ?: setPetMood("happy")
                         showMessage("Ура, ты отдохнул! Давай продолжим 😊", 4500L)
+                        handler.postDelayed(wanderTask, 2500L)
                     }
-                } else {
-                    activeSeconds++
-                    val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
-                    if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
-                    val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
-                    // у лисёнка свой распорядок (FoxBrain), у остальных — простые настроения по таймеру
-                    if (brain == null) when {
-                        idleFor >= 120 -> setPetMood("sleep")
-                        idleFor >= 60 -> setPetMood("sleepy")
-                        idleFor == 40 || idleFor == 41 -> setPetMood("yawn")
-                        idleFor >= 5 -> setPetMood("idle")
-                    }
+                }
+            } else if (screenOn && screenUnlocked) {
+                activeSeconds++
+                val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
+                if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
+                val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
+                // у лисёнка свой распорядок (FoxBrain), у остальных — простые настроения по таймеру
+                if (brain == null) when {
+                    idleFor >= 120 -> setPetMood("sleep")
+                    idleFor >= 60 -> setPetMood("sleepy")
+                    idleFor == 40 || idleFor == 41 -> setPetMood("yawn")
+                    idleFor >= 5 -> setPetMood("idle")
                 }
             }
             handler.postDelayed(this, 1000L)
@@ -337,7 +339,7 @@ class FloatingAssistantService : Service() {
     private fun showBreakPrompt() {
         reminderShown = true
         brain?.onTired() ?: setPetMood("tired")
-        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, когда закончишь.", 0L) {
+        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, чтобы начать отдых.", 0L) {
             removeHint()
             breakSeconds = 5 * 60
             brain?.onBreakStart() ?: setPetMood("sleep")
