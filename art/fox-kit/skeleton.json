@@ -1,0 +1,248 @@
+{
+ "space": {
+  "w": 400,
+  "h": 400,
+  "note": "все координаты — в пикселях исходного пространства 400×400, y вниз"
+ },
+ "bones": {
+  "root": {
+   "parent": null,
+   "pivot": [
+    180,
+    392
+   ],
+   "note": "точка на земле между лапами"
+  },
+  "body": {
+   "parent": "root",
+   "pivot": [
+    178,
+    340
+   ],
+   "note": "корпус: дыхание, присед, вытягивание"
+  },
+  "head": {
+   "parent": "body",
+   "pivot": [
+    172,
+    250
+   ],
+   "note": "шея: наклон, поворот, кивок"
+  },
+  "ear_l": {
+   "parent": "head",
+   "pivot": [
+    112,
+    118
+   ]
+  },
+  "ear_r": {
+   "parent": "head",
+   "pivot": [
+    255,
+    128
+   ]
+  },
+  "eye_l": {
+   "parent": "head",
+   "pivot": [
+    122.4,
+    171.3
+   ]
+  },
+  "eye_r": {
+   "parent": "head",
+   "pivot": [
+    212.6,
+    185.6
+   ]
+  },
+  "tail": {
+   "parent": "body",
+   "pivot": [
+    269,
+    358
+   ],
+   "note": "корень хвоста; хвост гнётся волной к кончику"
+  },
+  "paw_upper": {
+   "parent": "body",
+   "pivot": [
+    148,
+    300
+   ],
+   "note": "левая передняя лапа: плечо"
+  },
+  "paw_lower": {
+   "parent": "paw_upper",
+   "pivot": [
+    147,
+    334
+   ],
+   "note": "локоть"
+  },
+  "paw_hand": {
+   "parent": "paw_lower",
+   "pivot": [
+    150,
+    358
+   ],
+   "note": "запястье"
+  },
+  "paw_b_upper": {
+   "parent": "body",
+   "pivot": [
+    189,
+    300
+   ],
+   "note": "правая передняя лапа: плечо"
+  },
+  "paw_b_lower": {
+   "parent": "paw_b_upper",
+   "pivot": [
+    190,
+    334
+   ]
+  },
+  "paw_b_hand": {
+   "parent": "paw_b_lower",
+   "pivot": [
+    189,
+    358
+   ]
+  }
+ },
+ "parts": [
+  {
+   "name": "tail",
+   "image": "parts/tail.png",
+   "x": 242,
+   "y": 223,
+   "w": 118,
+   "h": 156,
+   "drawOrder": 0,
+   "bone": "tail"
+  },
+  {
+   "name": "body",
+   "image": "parts/body.png",
+   "x": 99,
+   "y": 208,
+   "w": 208,
+   "h": 179,
+   "drawOrder": 1,
+   "bone": "body"
+  },
+  {
+   "name": "ear_l",
+   "image": "parts/ear_l.png",
+   "x": 50,
+   "y": 19,
+   "w": 115,
+   "h": 150,
+   "drawOrder": 2,
+   "bone": "ear_l"
+  },
+  {
+   "name": "ear_r",
+   "image": "parts/ear_r.png",
+   "x": 200,
+   "y": 42,
+   "w": 129,
+   "h": 143,
+   "drawOrder": 3,
+   "bone": "ear_r"
+  },
+  {
+   "name": "head",
+   "image": "parts/head.png",
+   "x": 40,
+   "y": 54,
+   "w": 253,
+   "h": 210,
+   "drawOrder": 4,
+   "bone": "head"
+  },
+  {
+   "name": "eye_l",
+   "image": "parts/eye_l.png",
+   "x": 91,
+   "y": 139,
+   "w": 63,
+   "h": 66,
+   "drawOrder": 5,
+   "bone": "eye_l"
+  },
+  {
+   "name": "eye_r",
+   "image": "parts/eye_r.png",
+   "x": 181,
+   "y": 155,
+   "w": 64,
+   "h": 62,
+   "drawOrder": 6,
+   "bone": "eye_r"
+  },
+  {
+   "name": "lid_l",
+   "image": "parts/lid_l.png",
+   "x": 83,
+   "y": 130,
+   "w": 80,
+   "h": 83,
+   "drawOrder": 7,
+   "bone": "eye_l"
+  },
+  {
+   "name": "lid_r",
+   "image": "parts/lid_r.png",
+   "x": 173,
+   "y": 146,
+   "w": 80,
+   "h": 80,
+   "drawOrder": 8,
+   "bone": "eye_r"
+  },
+  {
+   "name": "paw_b",
+   "image": "parts/paw_b.png",
+   "x": 162,
+   "y": 290,
+   "w": 56,
+   "h": 100,
+   "drawOrder": 9,
+   "bone": "paw_b_upper"
+  },
+  {
+   "name": "paw",
+   "image": "parts/paw.png",
+   "x": 112,
+   "y": 288,
+   "w": 61,
+   "h": 100,
+   "drawOrder": 10,
+   "bone": "paw_upper"
+  }
+ ],
+ "extraPoses": [
+  {
+   "name": "sleep",
+   "image": "parts/pose_sleep.png",
+   "x": 10,
+   "y": 146
+  }
+ ],
+ "eyeHighlights": {
+  "note": "блики глаз рисуются поверх глаз отдельно (белые кружки)",
+  "left": [
+   138.6,
+   167.5,
+   3.4
+  ],
+  "right": [
+   217.4,
+   177.9,
+   3.8
+  ]
+ }
+}

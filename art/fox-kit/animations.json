@@ -1,0 +1,118 @@
+{
+ "character": "fox",
+ "fps": 15,
+ "animations": {
+  "idle": {
+   "sheets": [
+    "idle"
+   ],
+   "frames": 91,
+   "fps": 15,
+   "loop": true,
+   "frameSize": [
+    300,
+    300
+   ],
+   "pivot": [
+    150.0,
+    294.0
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "живёт: дыхание, взгляд, моргание, уши, хвост"
+  },
+  "expressions": {
+   "sheets": [
+    "expressions_0",
+    "expressions_1",
+    "expressions_2"
+   ],
+   "frames": 466,
+   "fps": 15,
+   "loop": false,
+   "frameSize": [
+    300,
+    300
+   ],
+   "pivot": [
+    150.0,
+    294.0
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "смена эмоций: happy, curious, content, sad, yawn, surprised, excited, shake, sleepy, annoyed"
+  },
+  "paw_actions": {
+   "sheets": [
+    "paw_actions_0",
+    "paw_actions_1"
+   ],
+   "frames": 301,
+   "fps": 15,
+   "loop": false,
+   "frameSize": [
+    300,
+    300
+   ],
+   "pivot": [
+    150.0,
+    294.0
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "машет, умывается, тянет лапку, переступает, прислушивается, месит"
+  },
+  "hop_run_jump": {
+   "sheets": [
+    "hop_run_jump_0",
+    "hop_run_jump_1"
+   ],
+   "frames": 173,
+   "fps": 15,
+   "loop": false,
+   "frameSize": [
+    300,
+    397
+   ],
+   "pivot": [
+    150.0,
+    391.5
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "шаги-прыжки, бег, подскок, большой прыжок (камера следует за лисёнком)"
+  },
+  "turn_360": {
+   "sheets": [
+    "turn_360"
+   ],
+   "frames": 55,
+   "fps": 15,
+   "loop": false,
+   "frameSize": [
+    300,
+    300
+   ],
+   "pivot": [
+    150.0,
+    294.0
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "разворот на 360° (лицом → зеркально → лицом), голова ведёт"
+  },
+  "sleep": {
+   "sheets": [
+    "sleep"
+   ],
+   "frames": 91,
+   "fps": 15,
+   "loop": true,
+   "frameSize": [
+    300,
+    300
+   ],
+   "pivot": [
+    150.0,
+    294.0
+   ],
+   "pivotNote": "точка между лапами на земле: ставь её на пол",
+   "description": "спит клубочком: дыхание, уши, лапки"
+  }
+ }
+}

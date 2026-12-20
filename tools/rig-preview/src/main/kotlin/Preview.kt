@@ -183,6 +183,27 @@ class HopSim {
     }
 }
 
+/** Сцена «разворот на 360°»: как в приложении — голова ведёт, тело сужается и отражается. */
+class TurnSim {
+    var facing = 1f; private var from = 1f; private var start = -1f
+    val turns = floatArrayOf(0.8f, 2.6f)
+    var flip = 1f; var edge = 0f; var yawBoost = 0f
+    fun update(t: Float, rig: FoxRig): String {
+        for (s in turns) if (start < s && t >= s) { from = flip; facing = -facing; start = s }
+        val u = if (start < 0) 1f else ((t - start) / 0.46f).coerceIn(0f, 1f)
+        if (u < 1f) {
+            val e = (1f - kotlin.math.cos(PI.toFloat() * u)) / 2f
+            val c = kotlin.math.cos(PI.toFloat() * e)
+            flip = if (e < 0.5f) from * c else -facing * c
+            yawBoost = facing * (if (flip >= 0f) 1f else -1f) * 0.85f * sin(PI.toFloat() * u)
+            rig.lookTarget = floatArrayOf(200f + facing * (if (flip >= 0f) 1f else -1f) * 1200f, 170f)
+        } else { flip = facing; yawBoost = 0f; if (t - start > 0.9f) rig.lookTarget = null }
+        rig.extraYaw = yawBoost
+        edge = 1f - kotlin.math.abs(flip)
+        return if (u < 1f) "разворот" else "смотрит"
+    }
+}
+
 fun main(args: Array<String>) {
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
@@ -190,10 +211,13 @@ fun main(args: Array<String>) {
     val scale = args.getOrElse(4) { "1" }.toDouble()
     val only = args.getOrNull(5)?.takeIf { it != "-" }?.split(",")?.map { it.toFloat() }
     val scene = args.getOrElse(6) { "showcase" }
+    // clean: прозрачный фон, без подписи и тени — кадры для использования в других программах
+    val clean = args.getOrElse(7) { "" } == "clean"
     val sleep = SleepRig()
     val layers = RigData.LAYERS.map { ImageIO.read(File(layersDir, "rig_${it.name}.png")) }
     val rig = FoxRig()
     val hop = HopSim()
+    val turn = TurnSim()
     val n = (seconds * fps).toInt()
     var prev = -1f
     var px = 0f; var py = 0f
@@ -203,6 +227,8 @@ fun main(args: Array<String>) {
             "sleep" -> "спит: дыхание, уши, сны"
             "hop" -> { hop.update(t, rig); hop.label }
             "paw" -> paws(rig, t, prev)
+            "turn" -> turn.update(t, rig)
+            "idle" -> "живёт сам по себе"
             else -> showcase(rig, t, prev)
         }
         prev = t
@@ -214,21 +240,37 @@ fun main(args: Array<String>) {
         if (scene == "sleep") sleep.update(1f / fps) else rig.update(1f / fps)
         if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
         val size = (400 * scale).toInt()
-        val wide = if (scene == "hop") (5.6 * size).toInt() else size
+        val wide = if (scene == "hop" && !clean) (5.6 * size).toInt() else size
         val top = if (scene == "hop") (130 * scale).toInt() else 0
-        val img = BufferedImage(wide, size + top + (24 * scale).toInt(), BufferedImage.TYPE_INT_ARGB)
+        val labelH = if (clean) 0 else (24 * scale).toInt()
+        val img = BufferedImage(wide, size + top + labelH, BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
-        val ox = if (scene == "hop") (40 + px) * scale else 0.0
-        val sh = if (scene == "hop") (1.0 - hop.lift * 2.2).coerceIn(0.35, 1.0) else 1.0
-        g.color = Color(0, 0, 0, (40 * sh).toInt()); g.fillOval((ox + size * (0.55 - 0.3 * sh)).toInt(), top + (size * 0.955).toInt(), (size * 0.6 * sh).toInt(), (size * 0.05).toInt())
-        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), top + (size + 18 * scale).toInt())
+        val camX = if (scene == "hop" && !clean) px else 0f    // в чистых кадрах камера следует за лисёнком
+        if (!clean) {
+            g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
+            val ox = if (scene == "hop") (40 + camX) * scale else 0.0
+            val sh = if (scene == "hop") (1.0 - hop.lift * 2.2).coerceIn(0.35, 1.0) else 1.0
+            g.color = Color(0, 0, 0, (40 * sh).toInt()); g.fillOval((ox + size * (0.55 - 0.3 * sh)).toInt(), top + (size * 0.955).toInt(), (size * 0.6 * sh).toInt(), (size * 0.05).toInt())
+            g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), top + (size + 18 * scale).toInt())
+        }
         g.scale(scale, scale)
-        if (scene == "hop") g.translate(40.0 + px, 130.0 + py)
+        if (scene == "hop") g.translate((if (clean) 0.0 else 40.0) + camX, 130.0 + py)
+        if (scene == "turn") {
+            val fx = (if (turn.flip >= 0) 1.0 else -1.0) * Math.max(0.10, Math.abs(turn.flip).toDouble())
+            g.translate(200.0, 392.0)
+            g.scale(fx, 1.0 + 0.04 * turn.edge)
+            g.shear(0.0, 0.10 * turn.edge * (if (turn.facing < 0) 1.0 else -1.0))
+            g.translate(-200.0, -392.0)
+        }
         if (scene == "sleep") sleep.draw(J2DCanvas(g, layers)) else rig.draw(J2DCanvas(g, layers, img.width, img.height))
         g.dispose()
+        if (scene == "turn" && turn.edge > 0.02f) {
+            // ребром к зрителю — чуть темнее, как в приложении
+            val d = 1f - 0.28f * turn.edge
+            java.awt.image.RescaleOp(floatArrayOf(d, d, d, 1f), floatArrayOf(0f, 0f, 0f, 0f), null).filter(img, img)
+        }
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(f)))
     }
 }
