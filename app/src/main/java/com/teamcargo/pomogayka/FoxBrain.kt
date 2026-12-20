@@ -131,11 +131,30 @@ class FoxBrain(
     // Жизненный цикл
     // =====================================================================
 
+    private var greeted = false
+
     fun start() {
         if (running) return
         running = true
+        if (!greeted) { greeted = true; queue += pause(600); queue += hello(); queue += settle() }
         lastFrameNs = 0L
         Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    /**
+     * Разовые действия по запросу (совместимо с API спрайтового FoxAvatarView v2):
+     * "jump" — подскок от радости, "hello" — помахать, "turn" — псевдо-3D разворот.
+     */
+    fun playOnce(name: String) {
+        if (sleeping || mode != Mode.AUTO) return
+        interrupt()
+        when (name) {
+            "jump" -> { queue += bounce(); queue += wagBurst(900) }
+            "hello" -> queue += hello()
+            "turn" -> queue += flipTurn()
+            else -> return
+        }
+        queue += settle()
     }
 
     fun stop() {
@@ -379,6 +398,17 @@ class FoxBrain(
         if (u >= 1f) { view.setFrame("idle", 260); view.targetTilt = 0f }
     })
 
+    /** Приветствие: машет лапкой, покачиваясь ±6°, и довольно жмурится. */
+    private fun hello() = Step(1300, onStart = {
+        view.setFrame("wave", 160); view.smoothing = 14f
+        view.expression = "happy"; view.lookAtUser()
+        view.wagAmp = 12f; view.wagMs = 600
+    }, onUpdate = { u ->
+        if (u < 0.65f) view.targetTilt = 6f * sin(u / 0.65f * 3f * PI.toFloat())
+        else { view.targetTilt = 0f; view.setFrame("happy", 220) }
+        if (u >= 1f) relax()
+    })
+
     private fun wiggle(ms: Long) = Step(ms, onStart = {
         view.setFrame("stretch", 180); view.smoothing = 30f; view.wagAmp = 16f; view.wagMs = 360
     }, onUpdate = { u ->
@@ -408,17 +438,19 @@ class FoxBrain(
         val wExplore = curiosity * energy * (0.4f + character.curiosity)
         val wPlay = boredom * energy * character.playfulness * 1.1f
         val wSeek = boredom * character.cuddliness * 0.7f
+        val wStroll = energy * (0.25f + 0.5f * character.activity) * (if (night) 0.3f else 0.8f)
         val wRest = when {
             energy < 0.35f -> (0.35f - energy) * 10f
             night -> 0.4f
             else -> 0f
         }
-        val total = wIdle + wExplore + wPlay + wSeek + wRest
+        val total = wIdle + wExplore + wPlay + wSeek + wRest + wStroll
         var r = Random.nextFloat() * total
         r -= wRest; if (r < 0) { planRest(); return }
         r -= wExplore; if (r < 0) { planExplore(); return }
         r -= wPlay; if (r < 0) { planPlay(); return }
         r -= wSeek; if (r < 0) { planSeek(); return }
+        r -= wStroll; if (r < 0) { planStroll(); return }
         planIdle()
     }
 
@@ -471,6 +503,28 @@ class FoxBrain(
         if (Random.nextFloat() < 0.4f) queue += lookAround(Random.nextLong(1000, 2000))
         queue += hold(Random.nextLong(1500, 3500))
         curiosity = 0f
+    }
+
+    /**
+     * Прогулка: неспешно идёт в случайное место, останавливается и вертит головой,
+     * разглядывая разные точки экрана, потом выбирает следующее место.
+     */
+    private fun planStroll() {
+        repeat(Random.nextInt(1, 4)) {
+            queue += travel(Random.nextFloat() * maxX, minY + Random.nextFloat() * (maxY - minY), run = false)
+            queue += pause(Random.nextLong(300, 800))
+            repeat(Random.nextInt(2, 4)) {
+                queue += Step(Random.nextLong(600, 1300), onStart = {
+                    lookScreen(Random.nextFloat() * dm.widthPixels, Random.nextFloat() * dm.heightPixels)
+                    view.targetTilt = Random.nextFloat() * 8f - 4f
+                    if (Random.nextFloat() < 0.3f) view.expression = "curious"
+                })
+            }
+            queue += Step(0, onStart = { view.expression = null; view.lookAway(); view.targetTilt = 0f })
+            if (Random.nextFloat() < 0.3f) queue += sniff(Random.nextLong(600, 1000))
+            queue += hold(Random.nextLong(800, 2200))
+        }
+        curiosity = (curiosity - 0.2f).coerceAtLeast(0f)
     }
 
     /** Играет сам с собой. */
