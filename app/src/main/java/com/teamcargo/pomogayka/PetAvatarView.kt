@@ -71,6 +71,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Присед 0..1 и вытягивание 0..1 (только для рига). */
     var crouch = 0f
     var stretch = 0f
+    /** Передняя лапа приподнята 0..1 («дай лапу», тянется потрогать). */
+    var pawHold = 0f
     private var worldX = Float.NaN
     private var worldY = 0f
     private var prevMX = Float.NaN
@@ -260,7 +262,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             rig.wagAmpOverride = curWagAmp * 1.1f
             rig.wagHzOverride = 1000f / wagMs.coerceAtLeast(120L)
             rig.breathBoost = breath
-            rig.crouch = crouch; rig.stretch = stretch
+            rig.crouch = crouch; rig.stretch = stretch; rig.pawHold = pawHold
             // скорость тела на экране (окно + подъём в прыжке) -> в пространство рига
             val mx = if (worldX.isNaN()) 0f else worldX
             val my = (if (worldX.isNaN()) 0f else worldY) - lift * w
@@ -273,6 +275,11 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             val toRig = 400f / w
             rig.motionVX = velX * toRig * (if (flip >= 0f) 1f else -1f)
             rig.motionVY = velY * toRig
+            // разворот «головой вперёд»: мордочка поворачивается к новой стороне раньше тела
+            rig.extraYaw = if (turnStart >= 0) {
+                val u = ((now - turnStart).toFloat() / TURN_MS).coerceIn(0f, 1f)
+                facing * (if (flip >= 0f) 1f else -1f) * 0.85f * sin(PI.toFloat() * u)
+            } else 0f
             rig.update(dt)
             if (frame == "sleep" || prevFrame == "sleep") sleepRig.update(dt)
         }

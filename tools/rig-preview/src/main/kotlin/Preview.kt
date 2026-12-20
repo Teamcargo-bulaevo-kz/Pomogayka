@@ -20,7 +20,7 @@ import kotlin.math.sin
 import javax.imageio.ImageIO
 
 /** Программная отрисовка сеток (на телефоне это делает Canvas.drawBitmapMesh). */
-class J2DCanvas(private val g: Graphics2D, private val layers: List<BufferedImage>) : RigCanvas {
+class J2DCanvas(private val g: Graphics2D, private val layers: List<BufferedImage>, private val imgW: Int = 1, private val imgH: Int = 1) : RigCanvas {
     private val clips = ArrayDeque<Shape?>()
 
     override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {
@@ -71,6 +71,21 @@ class J2DCanvas(private val g: Graphics2D, private val layers: List<BufferedImag
         return path
     }
 
+    override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {
+        // рисуем слой во временную картинку и перекрашиваем непрозрачные пиксели
+        val tmp = BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_ARGB)
+        val tg = tmp.createGraphics(); tg.transform = g.transform
+        J2DCanvas(tg, layers).drawMesh(layer, verts, 1f)
+        tg.transform = AffineTransform()
+        tg.composite = AlphaComposite.SrcIn; tg.color = Color(argb or (0xFF shl 24), true); tg.fillRect(0, 0, tmp.width, tmp.height)
+        tg.dispose()
+        val old = g.transform; val oc = g.composite
+        g.transform = AffineTransform()
+        g.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, ((argb ushr 24) and 0xFF) / 255f)
+        g.drawImage(tmp, 0, 0, null)
+        g.transform = old; g.composite = oc
+    }
+
     override fun pushClip(poly: FloatArray) { clips.addLast(g.clip); g.clip(path(poly, true)) }
     override fun popClip() { g.clip = clips.removeLast() }
     override fun fillPolygon(poly: FloatArray, argb: Int) { g.color = Color(argb, true); g.fill(path(poly, true)) }
@@ -111,6 +126,19 @@ fun showcase(rig: FoxRig, t: Float, prev: Float): String {
         t < 29f -> "sleepy"
         else -> "annoyed"
     }
+}
+
+/** Сцена «лапа»: помахать, умыться, показать лапкой, переступить. */
+fun paws(rig: FoxRig, t: Float, prev: Float): String {
+    fun at(x: Float) = prev < x && t >= x
+    if (at(0.5f)) { rig.setExpression("happy"); rig.impulse("wave") }
+    if (at(3.2f)) { rig.setExpression("content"); rig.impulse("groom") }
+    if (at(8f)) { rig.setExpression("curious"); rig.pawHold = 1f; rig.lookTarget = floatArrayOf(330f, 360f) }
+    if (at(10.2f)) { rig.setExpression("neutral"); rig.pawHold = 0f; rig.lookTarget = null }
+    for (k in 0 until 4) if (at(11f + k * 0.45f)) rig.impulse(if (k % 2 == 0) "stepL" else "stepR")
+    if (at(13.2f)) rig.impulse("listenL")
+    if (at(15f)) rig.impulse("listenR")
+    return when { t < 3.2f -> "машет лапкой"; t < 8f -> "умывается"; t < 10.2f -> "тянет лапку"; t < 11f -> "сидит"; t < 13.2f -> "переступает"; else -> "прислушивается" }
 }
 
 /** Сцена «движение»: те же фазы прыжка, что в FoxBrain.hop (присед → полёт → приземление). */
@@ -172,6 +200,7 @@ fun main(args: Array<String>) {
         val label = when (scene) {
             "sleep" -> "спит: дыхание, уши, сны"
             "hop" -> { hop.update(t, rig); hop.label }
+            "paw" -> paws(rig, t, prev)
             else -> showcase(rig, t, prev)
         }
         prev = t
@@ -196,7 +225,7 @@ fun main(args: Array<String>) {
         g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, (13 * scale).toInt()); g.drawString(label, (6 * scale).toInt(), top + (size + 18 * scale).toInt())
         g.scale(scale, scale)
         if (scene == "hop") g.translate(40.0 + px, 130.0 + py)
-        if (scene == "sleep") sleep.draw(J2DCanvas(g, layers)) else rig.draw(J2DCanvas(g, layers))
+        if (scene == "sleep") sleep.draw(J2DCanvas(g, layers)) else rig.draw(J2DCanvas(g, layers, img.width, img.height))
         g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(f)))
     }

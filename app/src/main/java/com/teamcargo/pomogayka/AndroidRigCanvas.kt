@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
 
@@ -29,7 +31,7 @@ class AndroidRigCanvas(res: Resources) : RigCanvas {
             "ear_l" to R.drawable.rig_ear_l, "ear_r" to R.drawable.rig_ear_r,
             "head" to R.drawable.rig_head, "eye_l" to R.drawable.rig_eye_l, "eye_r" to R.drawable.rig_eye_r,
             "lid_l" to R.drawable.rig_lid_l, "lid_r" to R.drawable.rig_lid_r,
-            "sleep" to R.drawable.rig_sleep
+            "sleep" to R.drawable.rig_sleep, "paw" to R.drawable.rig_paw
         )
         bitmaps = RigData.LAYERS.map { l -> ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) } }
         ready = bitmaps.all { it != null }
@@ -41,6 +43,21 @@ class AndroidRigCanvas(res: Resources) : RigCanvas {
         val l = RigData.LAYERS[layer]
         meshPaint.alpha = (alpha * 255).toInt().coerceIn(0, 255)
         c.drawBitmapMesh(b, l.meshW, l.meshH, verts, 0, null, 0, meshPaint)
+    }
+
+    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var tintColor = 0
+
+    override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {
+        val c = canvas ?: return
+        val b = bitmaps[layer] ?: return
+        val l = RigData.LAYERS[layer]
+        if (argb != tintColor) {
+            tintColor = argb
+            tintPaint.colorFilter = PorterDuffColorFilter(argb or (0xFF shl 24), PorterDuff.Mode.SRC_IN)
+            tintPaint.alpha = (argb ushr 24) and 0xFF
+        }
+        c.drawBitmapMesh(b, l.meshW, l.meshH, verts, 0, null, 0, tintPaint)
     }
 
     private fun toPath(p: FloatArray, close: Boolean): Path {

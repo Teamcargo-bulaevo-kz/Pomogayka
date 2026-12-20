@@ -19,6 +19,8 @@ import kotlin.random.Random
 interface RigCanvas {
     /** Слой [layer] (индекс в [RigData.LAYERS]), натянутый на сетку вершин [verts] (x,y по строкам). */
     fun drawMesh(layer: Int, verts: FloatArray, alpha: Float)
+    /** Силуэт слоя одним цветом (тень): [argb] — цвет вместе с прозрачностью. */
+    fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int)
     fun pushClip(poly: FloatArray)
     fun popClip()
     fun fillPolygon(poly: FloatArray, argb: Int)
@@ -78,6 +80,13 @@ class FoxRig {
      */
     var motionVX = 0f
     var motionVY = 0f
+    /**
+     * Передняя лапа приподнята вперёд, к зрителю: 0 — стоит, 1 — «дай лапу» / замер на охоте.
+     * Разовые жесты лапой (помахать, умыться) — через [impulse].
+     */
+    var pawHold = 0f
+    /** Дополнительный поворот головы без инерции (−1..1) — им вид ведёт разворот «головой вперёд». */
+    var extraYaw = 0f
 
     // ------------------------------------------------------------------ пружины
     private val yaw = Spring(0f, 28f, 0.9f)
@@ -106,6 +115,15 @@ class FoxRig {
     private val lagY = Spring(0f, 110f, 0.42f)
     private val tailDrag = Spring(0f, 45f, 0.55f)      // хвост тянется следом за движением
     private var prevVX = 0f
+    private val pawAng = Spring(0f, 170f, 0.55f)        // передняя лапа: подъём у плеча
+    private val pawCurl = Spring(0f, 200f, 0.6f)       // сгиб в запястье
+    private val pawElbow = Spring(0f, 190f, 0.55f)     // сгиб в локте
+    private val pawUp = Spring(0f, 220f, 0.55f)        // приподнять лапу (к зрителю), ед. рига
+    private var waveT = -1f
+    private var groomT = -1f
+    private var stepLeft = true
+    private var listenT = -1f
+    private var listenSide = 1f
     private var prevVY = 0f
 
     // ------------------------------------------------------------------ состояние жизни
@@ -172,6 +190,12 @@ class FoxRig {
             "blink" -> if (blinkT < 0) blinkT = 0f
             "step" -> stepPaw()
             "sniff" -> sniffT = 0f
+            "wave" -> { waveT = 0f; groomT = -1f }
+            "groom" -> { groomT = 0f; waveT = -1f }
+            "listenL" -> { listenT = 0f; listenSide = -1f; earL.velocity -= 240f }
+            "listenR" -> { listenT = 0f; listenSide = 1f; earR.velocity -= 240f }
+            "stepL" -> { pawUp.velocity += 230f; pawCurl.velocity += 260f }
+            "stepR" -> { pawR.target = 1f; pawResetAt = time + 0.18f }
         }
     }
 
@@ -182,8 +206,10 @@ class FoxRig {
     }
 
     private fun stepPaw() {
-        if (Random.nextBoolean()) pawL.target = 1f else pawR.target = 1f
-        pawResetAt = time + 0.16f
+        // переступает: то передней лапой (отдельный слой), то второй
+        stepLeft = !stepLeft
+        if (stepLeft) { pawUp.velocity += 170f; pawCurl.velocity += 200f }
+        else { pawR.target = 1f; pawResetAt = time + 0.16f }
     }
 
     // ------------------------------------------------------------------ обновление
@@ -230,6 +256,61 @@ class FoxRig {
             if (shakeT > 0.8f) shakeT = -1f
         }
 
+        // --- прислушивается: ухо со стороны звука встаёт торчком и разворачивается, голова и взгляд — туда
+        var listenYaw = 0f
+        if (listenT >= 0f) {
+            listenT += dt
+            val k = when { listenT < 0.15f -> listenT / 0.15f; listenT < 1.2f -> 1f; else -> max(0f, 1f - (listenT - 1.2f) / 0.4f) }
+            listenYaw = listenSide * 0.55f * k
+            br += 0.4f * k; ear -= 6f * k
+            if (listenT > 1.6f) listenT = -1f
+        }
+        // --- передняя лапа: удержание, жесты, «тянется вперёд» в полёте
+        var pa = 0f
+        var pc = 0f
+        // в полёте передние лапы тянутся вперёд, «дай лапу» — плечо вперёд, кисть свисает
+        val reach = (pawHold + 0.6f * stretchS.value).coerceIn(0f, 1.3f)
+        var pup = 28f * reach
+        pa = 6f * reach
+        var pe = 0f
+        pc = 30f * reach
+        if (waveT >= 0f) {
+            // помахать: поднял, машет ладошкой из стороны в сторону, опустил
+            waveT += dt
+            val t = waveT
+            val up = when { t < 0.3f -> smooth(t / 0.3f); t < 1.9f -> 1f; t < 2.3f -> 1f - smooth((t - 1.9f) / 0.4f); else -> 0f }
+            val osc = if (t in 0.3f..1.9f) sin((t - 0.3f) * 2f * PI.toFloat() * 2.6f) else 0f
+            pup = 0f
+            pa = max(pa, 84f * up + 6f * osc * up)
+            pe = 96f * up + 18f * osc * up
+            pc = -6f * up - 24f * osc * up
+            ro += 4f * up
+            if (t > 2.3f) waveT = -1f
+        }
+        if (groomT >= 0f) {
+            // умывается: подносит лапу ко рту, лижет, трёт мордочку, опускает
+            groomT += dt
+            val t = groomT
+            val up = when { t < 0.5f -> smooth(t / 0.5f); t < 3.6f -> 1f; t < 4.1f -> 1f - smooth((t - 3.6f) / 0.5f); else -> 0f }
+            val lick = t in 0.5f..2.1f
+            val wipe = t in 2.1f..3.6f
+            val wo = if (wipe) sin((t - 2.1f) * 2f * PI.toFloat() * 1.4f) else 0f
+            pup = 0f
+            pa = max(pa, 100f * up + 10f * wo)
+            pe = 112f * up + (if (lick) 6f * sin(t * 2f * PI.toFloat() * 3f) else 0f) + 14f * wo
+            pc = 38f * up + 10f * wo
+            pi += 0.5f * up + 0.06f * wo
+            ro += 7f * wo * up - 3f * up
+            lid = max(lid, if (wipe) 0.85f else 0.55f * up)
+            low = max(low, 0.3f * up)
+            if (lick) mo = max(mo, 0.18f + 0.16f * (0.5f + 0.5f * sin(t * 2f * PI.toFloat() * 3f)))
+            if (t > 4.1f) groomT = -1f
+        }
+        pawAng.target = pa
+        pawCurl.target = pc
+        pawElbow.target = pe
+        pawUp.target = pup
+
         // --- взгляд: саккады, микросаккады, голова догоняет глаза
         val target = lookTarget
         var gx: Float; var gy: Float
@@ -251,6 +332,7 @@ class FoxRig {
         }
         nextMicro -= dt
         if (nextMicro <= 0f) { microX = rnd(-0.06f, 0.06f); microY = rnd(-0.05f, 0.05f); nextMicro = rnd(0.25f, 0.7f) }
+        if (listenYaw != 0f) { gx = gx * 0.3f + listenYaw * 1.3f; gy *= 0.3f }
         lookX.target = (gx + microX).coerceIn(-1f, 1f)
         lookY.target = (gy + microY).coerceIn(-1f, 1f)
 
@@ -336,11 +418,12 @@ class FoxRig {
         // в приседе голова чуть опущена, в полёте — тянется вперёд-вверх
         pitch.target += 0.12f * crouchS.value - 0.16f * stretchS.value
 
+
         for (s in springs) s.update(dt)
     }
 
     private val springs = listOf(yaw, pitch, roll, lean, earL, earR, lidL, lidR, lower, brow, sad, lookX, lookY, pupil, mouth, tailBase, tailAmp, pawL, pawR,
-        crouchS, stretchS, lagX, lagY, tailDrag)
+        crouchS, stretchS, lagX, lagY, tailDrag, pawAng, pawCurl, pawElbow, pawUp)
 
     // ------------------------------------------------------------------ геометрия
     private val tmp = FloatArray(2)
@@ -355,7 +438,7 @@ class FoxRig {
         dx += lean.value * 12f * h * h
         if (y > 325f) {
             val gl = gauss(x - 145f, y - 378f, 24f)
-            val gr = gauss(x - 228f, y - 376f, 24f)
+            val gr = gauss(x - 188f, y - 378f, 20f)
             val foot = ((y - 325f) / 40f).coerceIn(0f, 1f)
             dy -= (pawL.value * gl + pawR.value * gr) * 9f * foot
         }
@@ -411,7 +494,8 @@ class FoxRig {
         val u = ((x - 168f) / 125f).coerceIn(-1.2f, 1.2f)
         val v = ((y - 165f) / 105f).coerceIn(-1.2f, 1.2f)
         val w = max(0f, cos(u * PI.toFloat() / 2.4f)) * max(0f, cos(v * PI.toFloat() / 2.4f))
-        var dx = yaw.value * 17f * w
+        val yv = yaw.value + extraYaw
+        var dx = yv * 17f * w
         var dy = pitch.value * 13f * w + pitch.value * 4f
         // челюсть: всё ниже губ уходит вниз
         val m = mouth.value
@@ -473,6 +557,49 @@ class FoxRig {
         out[1] = ry + (x - rx) * sa + (y - ry) * ca + (tmp[1] - ry)
     }
 
+    /**
+     * Передняя лапа: два звена. Сначала кисть сгибается в запястье, потом вся лапа
+     * поворачивается у плеча. Плечо остаётся приросшим к груди, а в покое лапа просто
+     * повторяет деформацию тела (присед, дыхание, вес).
+     */
+    private fun pawWarp(x: Float, y: Float, out: FloatArray) {
+        // кости: плечо S -> локоть E -> запястье W -> кончик лапы
+        val sx = 148f; val sy = 300f
+        val ex = 147f; val ey = 334f
+        val wx = 150f; val wy = 358f
+        var px = x; var py = y
+        // 1) кисть в запястье (+ против часовой: подушечки к мордочке)
+        val ww = smoothstep(wy - 6f, wy + 8f, y)
+        if (ww > 0f && pawCurl.value != 0f) { rot(px, py, wx, wy, pawCurl.value * ww); px = rot0; py = rot1 }
+        // 2) предплечье в локте (вращаем всё ниже локтя, вместе с запястьем)
+        val we = smoothstep(ey - 8f, ey + 8f, y)
+        if (we > 0f && pawElbow.value != 0f) { rot(px, py, ex, ey, pawElbow.value * we); px = rot0; py = rot1 }
+        // 3) вся лапа в плече; самый верх прирос к груди и гнётся плавно
+        val wsh = smoothstep(sy - 4f, sy + 22f, y)
+        if (pawAng.value != 0f && wsh > 0f) { rot(px, py, sx, sy, pawAng.value * wsh); px = rot0; py = rot1 }
+        // приподнять: всё ниже плеча поднимается, кисть свисает
+        if (pawUp.value != 0f) py -= pawUp.value * smoothstep(sy + 4f, ey + 6f, y)
+        // 4) крепление к телу: в покое лапа целиком повторяет тело (присед, дыхание, вес)
+        bodyWarp(sx, sy, tmp)
+        val ox = tmp[0] - sx; val oy = tmp[1] - sy
+        bodyWarp(x, y, tmp)
+        val k = smoothstep(0.02f, 0.2f, (abs(pawAng.value) + abs(pawElbow.value) + abs(pawCurl.value) + 3f * abs(pawUp.value)) / 60f) * wsh
+        out[0] = tmp[0] + (px + ox - tmp[0]) * k
+        out[1] = tmp[1] + (py + oy - tmp[1]) * k
+    }
+
+    private var rot0 = 0f
+    private var rot1 = 0f
+    /** Поворот точки вокруг (cx, cy) на [deg] визуально против часовой (ось y вниз). */
+    private fun rot(x: Float, y: Float, cx: Float, cy: Float, deg: Float) {
+        val a = deg * PI.toFloat() / 180f
+        val dx = x - cx; val dy = y - cy
+        rot0 = cx + dx * cos(a) + dy * sin(a); rot1 = cy - dx * sin(a) + dy * cos(a)
+    }
+
+    /** Насколько лапа «оторвана» от тела — для тени под ней. */
+    private val pawRaised get() = ((abs(pawAng.value) + abs(pawElbow.value)) / 120f + abs(pawUp.value) / 20f).coerceIn(0f, 1f)
+
     // ------------------------------------------------------------------ отрисовка
     private val verts = RigData.LAYERS.map { FloatArray((it.meshW + 1) * (it.meshH + 1) * 2) }
 
@@ -485,7 +612,7 @@ class FoxRig {
         }
     }
 
-    private fun eyeFore(right: Boolean) = 1f - yaw.value * 0.12f * (if (right) 1f else -1f)
+    private fun eyeFore(right: Boolean) = 1f - (yaw.value + extraYaw) * 0.12f * (if (right) 1f else -1f)
 
     fun draw(c: RigCanvas, alpha: Float = 1f) {
         bodyWarp(172f, 250f, neckOff); neckOff[0] -= 172f; neckOff[1] -= 250f
@@ -504,7 +631,21 @@ class FoxRig {
         drawEye(c, false, alpha)
         drawEye(c, true, alpha)
         drawMouth(c, alpha)
+        // лапа поверх: поднятая, она может закрыть грудь и даже мордочку (умывание)
+        if (RigData.LAYERS.size > PAW) {
+            fillMesh(PAW) { x, y, o -> pawWarp(x, y, o) }
+            val r = pawRaised
+            if (r > 0.03f) {
+                // мягкая тень от поднятой лапы на грудь и бедро
+                val v = verts[PAW]; val sh = FloatArray(v.size)
+                for (i in v.indices) sh[i] = v[i] + if (i % 2 == 0) 3f * r else 6f * r
+                c.drawMeshTinted(PAW, sh, ((alpha * 70 * r).toInt() shl 24) or 0x2A1208)
+            }
+            c.drawMesh(PAW, verts[PAW], alpha)
+        }
     }
+
+    private val PAW = 10
 
     private fun drawEye(c: RigCanvas, right: Boolean, alpha: Float) {
         val e = if (right) RigData.EYE_R else RigData.EYE_L
