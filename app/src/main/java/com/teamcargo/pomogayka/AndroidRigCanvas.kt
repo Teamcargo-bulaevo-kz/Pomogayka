@@ -31,7 +31,7 @@ class AndroidRigCanvas(res: Resources) : RigCanvas {
             "ear_l" to R.drawable.rig_ear_l, "ear_r" to R.drawable.rig_ear_r,
             "head" to R.drawable.rig_head, "eye_l" to R.drawable.rig_eye_l, "eye_r" to R.drawable.rig_eye_r,
             "lid_l" to R.drawable.rig_lid_l, "lid_r" to R.drawable.rig_lid_r,
-            "sleep" to R.drawable.rig_sleep, "paw" to R.drawable.rig_paw
+            "sleep" to R.drawable.rig_sleep, "paw" to R.drawable.rig_paw, "paw_b" to R.drawable.rig_paw_b
         )
         bitmaps = RigData.LAYERS.map { l -> ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) } }
         ready = bitmaps.all { it != null }

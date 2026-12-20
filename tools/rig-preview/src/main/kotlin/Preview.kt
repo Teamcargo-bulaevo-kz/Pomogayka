@@ -136,9 +136,11 @@ fun paws(rig: FoxRig, t: Float, prev: Float): String {
     if (at(8f)) { rig.setExpression("curious"); rig.pawHold = 1f; rig.lookTarget = floatArrayOf(330f, 360f) }
     if (at(10.2f)) { rig.setExpression("neutral"); rig.pawHold = 0f; rig.lookTarget = null }
     for (k in 0 until 4) if (at(11f + k * 0.45f)) rig.impulse(if (k % 2 == 0) "stepL" else "stepR")
+    if (at(16.6f)) { rig.setExpression("content"); rig.lookTarget = floatArrayOf(170f, 175f) }
+    for (k in 0 until 6) if (at(16.8f + k * 0.5f)) rig.impulse(if (k % 2 == 0) "stepL" else "stepR")
     if (at(13.2f)) rig.impulse("listenL")
     if (at(15f)) rig.impulse("listenR")
-    return when { t < 3.2f -> "машет лапкой"; t < 8f -> "умывается"; t < 10.2f -> "тянет лапку"; t < 11f -> "сидит"; t < 13.2f -> "переступает"; else -> "прислушивается" }
+    return when { t < 3.2f -> "машет лапкой"; t < 8f -> "умывается"; t < 10.2f -> "тянет лапку"; t < 11f -> "сидит"; t < 13.2f -> "переступает"; t < 16.6f -> "прислушивается"; else -> "месит лапками" }
 }
 
 /** Сцена «движение»: те же фазы прыжка, что в FoxBrain.hop (присед → полёт → приземление). */

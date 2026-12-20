@@ -119,6 +119,11 @@ class FoxRig {
     private val pawCurl = Spring(0f, 200f, 0.6f)       // сгиб в запястье
     private val pawElbow = Spring(0f, 190f, 0.55f)     // сгиб в локте
     private val pawUp = Spring(0f, 220f, 0.55f)        // приподнять лапу (к зрителю), ед. рига
+    // вторая передняя лапа (в центре) — те же кости, зеркально
+    private val pawBAng = Spring(0f, 170f, 0.55f)
+    private val pawBCurl = Spring(0f, 200f, 0.6f)
+    private val pawBElbow = Spring(0f, 190f, 0.55f)
+    private val pawBUp = Spring(0f, 220f, 0.55f)
     private var waveT = -1f
     private var groomT = -1f
     private var stepLeft = true
@@ -195,7 +200,7 @@ class FoxRig {
             "listenL" -> { listenT = 0f; listenSide = -1f; earL.velocity -= 240f }
             "listenR" -> { listenT = 0f; listenSide = 1f; earR.velocity -= 240f }
             "stepL" -> { pawUp.velocity += 230f; pawCurl.velocity += 260f }
-            "stepR" -> { pawR.target = 1f; pawResetAt = time + 0.18f }
+            "stepR" -> { pawBUp.velocity += 230f; pawBCurl.velocity += 260f }
         }
     }
 
@@ -209,7 +214,7 @@ class FoxRig {
         // переступает: то передней лапой (отдельный слой), то второй
         stepLeft = !stepLeft
         if (stepLeft) { pawUp.velocity += 170f; pawCurl.velocity += 200f }
-        else { pawR.target = 1f; pawResetAt = time + 0.16f }
+        else { pawBUp.velocity += 170f; pawBCurl.velocity += 200f }
     }
 
     // ------------------------------------------------------------------ обновление
@@ -310,6 +315,8 @@ class FoxRig {
         pawCurl.target = pc
         pawElbow.target = pe
         pawUp.target = pup
+        pawBUp.target = 17f * stretchS.value
+        pawBCurl.target = 18f * stretchS.value
 
         // --- взгляд: саккады, микросаккады, голова догоняет глаза
         val target = lookTarget
@@ -423,7 +430,7 @@ class FoxRig {
     }
 
     private val springs = listOf(yaw, pitch, roll, lean, earL, earR, lidL, lidR, lower, brow, sad, lookX, lookY, pupil, mouth, tailBase, tailAmp, pawL, pawR,
-        crouchS, stretchS, lagX, lagY, tailDrag, pawAng, pawCurl, pawElbow, pawUp)
+        crouchS, stretchS, lagX, lagY, tailDrag, pawAng, pawCurl, pawElbow, pawUp, pawBAng, pawBCurl, pawBElbow, pawBUp)
 
     // ------------------------------------------------------------------ геометрия
     private val tmp = FloatArray(2)
@@ -562,28 +569,35 @@ class FoxRig {
      * поворачивается у плеча. Плечо остаётся приросшим к груди, а в покое лапа просто
      * повторяет деформацию тела (присед, дыхание, вес).
      */
-    private fun pawWarp(x: Float, y: Float, out: FloatArray) {
-        // кости: плечо S -> локоть E -> запястье W -> кончик лапы
-        val sx = 148f; val sy = 300f
-        val ex = 147f; val ey = 334f
-        val wx = 150f; val wy = 358f
+    private fun pawWarp(x: Float, y: Float, out: FloatArray) =
+        limbWarp(x, y, out, 148f, 300f, 147f, 334f, 150f, 358f, 1f, pawAng.value, pawElbow.value, pawCurl.value, pawUp.value)
+
+    private fun pawBWarp(x: Float, y: Float, out: FloatArray) =
+        limbWarp(x, y, out, 189f, 300f, 190f, 334f, 189f, 358f, -1f, pawBAng.value, pawBElbow.value, pawBCurl.value, pawBUp.value)
+
+    /**
+     * Лапа из костей «плечо S → локоть E → запястье W». Углы положительные — к середине тела
+     * ([mir] = 1 для левой лапы, −1 для правой: правая гнётся зеркально).
+     */
+    private fun limbWarp(x: Float, y: Float, out: FloatArray, sx: Float, sy: Float, ex: Float, ey: Float, wx: Float, wy: Float,
+                         mir: Float, ang: Float, elbow: Float, curl: Float, up: Float) {
         var px = x; var py = y
-        // 1) кисть в запястье (+ против часовой: подушечки к мордочке)
+        // 1) кисть в запястье (подушечки к мордочке / кисть свисает)
         val ww = smoothstep(wy - 6f, wy + 8f, y)
-        if (ww > 0f && pawCurl.value != 0f) { rot(px, py, wx, wy, pawCurl.value * ww); px = rot0; py = rot1 }
-        // 2) предплечье в локте (вращаем всё ниже локтя, вместе с запястьем)
+        if (ww > 0f && curl != 0f) { rot(px, py, wx, wy, mir * curl * ww); px = rot0; py = rot1 }
+        // 2) предплечье в локте
         val we = smoothstep(ey - 8f, ey + 8f, y)
-        if (we > 0f && pawElbow.value != 0f) { rot(px, py, ex, ey, pawElbow.value * we); px = rot0; py = rot1 }
+        if (we > 0f && elbow != 0f) { rot(px, py, ex, ey, mir * elbow * we); px = rot0; py = rot1 }
         // 3) вся лапа в плече; самый верх прирос к груди и гнётся плавно
         val wsh = smoothstep(sy - 4f, sy + 22f, y)
-        if (pawAng.value != 0f && wsh > 0f) { rot(px, py, sx, sy, pawAng.value * wsh); px = rot0; py = rot1 }
+        if (ang != 0f && wsh > 0f) { rot(px, py, sx, sy, mir * ang * wsh); px = rot0; py = rot1 }
         // приподнять: всё ниже плеча поднимается, кисть свисает
-        if (pawUp.value != 0f) py -= pawUp.value * smoothstep(sy + 4f, ey + 6f, y)
+        if (up != 0f) py -= up * smoothstep(sy + 4f, ey + 6f, y)
         // 4) крепление к телу: в покое лапа целиком повторяет тело (присед, дыхание, вес)
         bodyWarp(sx, sy, tmp)
         val ox = tmp[0] - sx; val oy = tmp[1] - sy
         bodyWarp(x, y, tmp)
-        val k = smoothstep(0.02f, 0.2f, (abs(pawAng.value) + abs(pawElbow.value) + abs(pawCurl.value) + 3f * abs(pawUp.value)) / 60f) * wsh
+        val k = smoothstep(0.02f, 0.2f, (abs(ang) + abs(elbow) + abs(curl) + 3f * abs(up)) / 60f) * wsh
         out[0] = tmp[0] + (px + ox - tmp[0]) * k
         out[1] = tmp[1] + (py + oy - tmp[1]) * k
     }
@@ -598,7 +612,7 @@ class FoxRig {
     }
 
     /** Насколько лапа «оторвана» от тела — для тени под ней. */
-    private val pawRaised get() = ((abs(pawAng.value) + abs(pawElbow.value)) / 120f + abs(pawUp.value) / 20f).coerceIn(0f, 1f)
+    private fun raised(ang: Float, elbow: Float, up: Float) = ((abs(ang) + abs(elbow)) / 120f + abs(up) / 20f).coerceIn(0f, 1f)
 
     // ------------------------------------------------------------------ отрисовка
     private val verts = RigData.LAYERS.map { FloatArray((it.meshW + 1) * (it.meshH + 1) * 2) }
@@ -631,22 +645,29 @@ class FoxRig {
         drawEye(c, false, alpha)
         drawEye(c, true, alpha)
         drawMouth(c, alpha)
-        // лапа поверх: поднятая, она может закрыть грудь и даже мордочку (умывание)
-        if (RigData.LAYERS.size > PAW) {
+        // лапы поверх: поднятая лапа может закрыть грудь и даже мордочку (умывание)
+        if (RigData.LAYERS.size > PAW_B) {
+            fillMesh(PAW_B) { x, y, o -> pawBWarp(x, y, o) }
+            drawLimb(c, PAW_B, raised(pawBAng.value, pawBElbow.value, pawBUp.value), shadowB, alpha)
             fillMesh(PAW) { x, y, o -> pawWarp(x, y, o) }
-            val r = pawRaised
-            if (r > 0.03f) {
-                // мягкая тень от поднятой лапы на грудь и бедро
-                val v = verts[PAW]; val sh = pawShadow
-                for (i in v.indices) sh[i] = v[i] + if (i % 2 == 0) 3f * r else 6f * r
-                c.drawMeshTinted(PAW, sh, ((alpha * 70 * r).toInt() shl 24) or 0x2A1208)
-            }
-            c.drawMesh(PAW, verts[PAW], alpha)
+            drawLimb(c, PAW, raised(pawAng.value, pawElbow.value, pawUp.value), shadowA, alpha)
         }
     }
 
+    private fun drawLimb(c: RigCanvas, layer: Int, r: Float, sh: FloatArray, alpha: Float) {
+        val v = verts[layer]
+        if (r > 0.03f) {
+            // мягкая тень от поднятой лапы на грудь и бедро
+            for (i in v.indices) sh[i] = v[i] + if (i % 2 == 0) 3f * r else 6f * r
+            c.drawMeshTinted(layer, sh, ((alpha * 70 * r).toInt() shl 24) or 0x2A1208)
+        }
+        c.drawMesh(layer, v, alpha)
+    }
+
     private val PAW = 10
-    private val pawShadow by lazy { FloatArray(verts[PAW].size) }
+    private val PAW_B = 11
+    private val shadowA by lazy { FloatArray(verts[PAW].size) }
+    private val shadowB by lazy { FloatArray(verts[PAW_B].size) }
 
     private fun drawEye(c: RigCanvas, right: Boolean, alpha: Float) {
         val e = if (right) RigData.EYE_R else RigData.EYE_L
@@ -666,6 +687,16 @@ class FoxRig {
         }
         c.pushClip(warpPoly(ellipse(cx, cy, (rx + 0.6f) * fore, ry + 0.6f, 28)))
         c.drawMesh(idx, verts[idx], alpha)
+        // блик роговицы: почти стоит на месте (это отражение света), радужка двигается под ним
+        val h = if (right) RigData.CATCH_R else RigData.CATCH_L
+        val hx = cx + (h[0] - cx) * fore + lx * 0.18f; val hy = h[1] + ly * 0.15f
+        val hr = h[2] * (0.92f + 0.08f * pu)
+        val a8 = (alpha * 255).toInt()
+        c.fillPolygon(warpPoly(ellipse(hx, hy, hr * 1.9f, hr * 1.7f, 16)), ((a8 * 0.16f).toInt() shl 24) or 0xFFFFFF)
+        c.fillPolygon(warpPoly(ellipse(hx, hy, hr, hr * 0.92f, 16)), ((a8 * 0.96f).toInt() shl 24) or 0xFFFFFF)
+        // второй, маленький отражённый блик снизу с другой стороны
+        val sx2 = cx - (hx - cx) * 0.55f; val sy2 = cy + (cy - hy) * 0.9f + ry * 0.25f
+        c.fillPolygon(warpPoly(ellipse(sx2, sy2, hr * 0.5f, hr * 0.38f, 12)), ((a8 * 0.42f).toInt() shl 24) or 0xFFF4E6)
         c.popClip()
 
         // веки

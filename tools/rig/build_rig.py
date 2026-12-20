@@ -95,16 +95,17 @@ bodyRGB*= (1-sh)[...,None]
 bodyRGB*= (1-mTailP*keep*0.22)[...,None]
 # ---------- передняя лапа (левая для зрителя) — отдельный слой ----------
 # Сама лапа: от плеча (плавно уходит в грудь) до стопы.
-PAW_POLY=[(108,288),(164,288),(165,330),(168,348),(176,372),(175,390),(126,391),(122,378),(128,360),(118,345),(110,322)]
+PAW_POLY=[(108,288),(164,288),(165,330),(167,348),(168,372),(167,391),(126,391),(122,378),(128,360),(118,345),(110,322)]
 mPaw=np.clip(alpha*1.03,0,1)*polymask(PAW_POLY,0.7)*np.clip((yy-289)/9,0,1)
 # Что за ней: бедро и задняя лапа. Берём мех правого бока зеркально (сжав по ширине, чтобы не
 # захватить вторую переднюю лапу) и чуть затеняем — под поднятой лапой тень.
 BEHIND=[(104,288),(166,288),(167,330),(170,350),(176,372),(175,392),(104,392)]
 region=np.clip(ndimage.grey_dilation(polymask(BEHIND,1.5),size=(5,5)),0,1)*np.clip((yy-298)/18,0,1)*np.clip((xx-100)/10,0,1)
+region=region*np.clip(ndimage.grey_dilation(polymask(PAW_POLY,0.7),size=(5,5)),0,1)   # менять только то, что закрыто лапой
 bsx=np.clip(np.where(xx<110,255+(110-xx),255-(xx-110)*(43/66)),0,W-1).astype(int)
 bsrc=bodyRGB[yy.astype(int),bsx]; bsrcA=np.clip(alpha[yy.astype(int),bsx]*1.03,0,1)
 bodyRGB=bodyRGB*(1-region[...,None])+bsrc*0.84*region[...,None]
-mBody=mBody*(1-region)+bsrcA*region
+mBody=mBody*(1-region)+np.minimum(bsrcA,alpha)*region   # не выходить за исходный силуэт
 save('body',bodyRGB,mBody)
 # край силуэта у исходника светлый (ореол от фона): когда поднятая лапа ложится на мех,
 # он виден светлой каймой. Перекрашиваем край в цвет меха изнутри и делаем его мягче.
@@ -116,6 +117,24 @@ inpE=cv2.inpaint(np.clip(rgb,0,255).astype(np.uint8),(dIn<3.5).astype(np.uint8)*
 pawRGB[edge]=inpE[edge]*0.9
 mPaw=np.where(edge,mPaw*np.clip(dIn/3.5,0,1)**0.7,mPaw)
 save('paw',pawRGB,mPaw)
+# ---------- вторая передняя лапа (в центре) ----------
+PAWB_POLY=[(167,290),(211,290),(213,330),(211,350),(211,372),(209,393),(167,393),(166,372),(167,350),(166,330)]
+mPawB=np.clip(alpha*1.03,0,1)*polymask(PAWB_POLY,0.7)*np.clip((yy-291)/9,0,1)
+# за ней — живот и внутренняя сторона бедра в тени; снизу между лапами просвет (видна тень на земле)
+BEHINDB=[(164,288),(210,288),(211,330),(210,372),(209,394),(163,394),(163,330)]
+regB=np.clip(ndimage.grey_dilation(polymask(BEHINDB,1.2),size=(3,3)),0,1)*np.clip((yy-298)/18,0,1)
+# справа внизу за лапой начинается задняя лапа — её оставляем как есть
+regB=regB*np.where(yy>352,np.clip((208-xx)/3,0,1),1.0)
+regB=regB*np.clip(ndimage.grey_dilation(polymask(PAWB_POLY,0.7),size=(5,5)),0,1)
+srcB=bodyRGB[yy.astype(int),np.clip(xx+40,0,248).astype(int)]
+belly=np.clip((368-4*((xx-189)/24)**2-yy)/5,0,1)
+bodyB=bodyRGB*(1-regB[...,None])+srcB*0.78*regB[...,None]
+mBodyB=mBody*(1-regB)+np.minimum(belly,alpha)*regB
+edgeB=(dIn<3.5)&(mPawB>0.01)
+pawBRGB=rgb.copy(); pawBRGB[edgeB]=inpE[edgeB]*0.9
+mPawB=np.where(edgeB,mPawB*np.clip(dIn/3.5,0,1)**0.7,mPawB)
+save('body',bodyB,mBodyB)
+save('paw_b',pawBRGB,mPawB)
 save('tail',rgb,mTail)
 save('ear_l',rgb,alpha*mEarL)
 save('ear_r',rgb,alpha*mEarR)
@@ -129,8 +148,14 @@ for e in (EYE_L,EYE_R):
     headRGB=headRGB*(1-m[...,None])+SOCKET*m[...,None]
 save('head',headRGB,mHead)
 # глаза
+# блики роговицы вырезаем из глаза: риг рисует их отдельно, неподвижными относительно головы
+# (у живого глаза отражение света стоит на месте, а радужка двигается под ним)
+CATCH={'eye_l':(138.6,167.5,3.4),'eye_r':(217.4,177.9,3.8)}
 for nm,e in (('eye_l',EYE_L),('eye_r',EYE_R)):
-    save(nm,rgb,alpha*ellmask(e,1.5,0.5))
+    cxh,cyh,rh=CATCH[nm]
+    hm=((((xx-cxh)**2+(yy-cyh)**2)<(rh+1.6)**2)).astype(np.uint8)*255
+    eyeRGB=cv2.inpaint(np.clip(rgb,0,255).astype(np.uint8),hm,4,cv2.INPAINT_TELEA).astype(np.float32)
+    save(nm,eyeRGB,alpha*ellmask(e,1.5,0.5))
 # веки: настоящий нарисованный мех и ресницы из кадра «моргает», совмещённые с глазами
 BL=np.array(Image.open('src_blink.png').convert('RGBA')).astype(np.float32)
 LASH={'lid_l':((117.7,182.7),14.1),'lid_r':((210.6,202.2),9.0)}
@@ -157,8 +182,8 @@ json.dump(rig,open('layers/rig.json','w'),indent=1)
 print(json.dumps(layers))
 
 # ---------- Kotlin-константы ----------
-order=['tail','body','ear_l','ear_r','head','eye_l','eye_r','lid_l','lid_r','sleep','paw']
-mesh={'tail':(10,12),'body':(14,14),'ear_l':(6,9),'ear_r':(7,8),'head':(22,18),'eye_l':(12,12),'eye_r':(12,12),'lid_l':(6,6),'lid_r':(6,6),'sleep':(24,16),'paw':(8,14)}
+order=['tail','body','ear_l','ear_r','head','eye_l','eye_r','lid_l','lid_r','sleep','paw','paw_b']
+mesh={'tail':(10,12),'body':(14,14),'ear_l':(6,9),'ear_r':(7,8),'head':(22,18),'eye_l':(12,12),'eye_r':(12,12),'lid_l':(6,6),'lid_r':(6,6),'sleep':(24,16),'paw':(8,14),'paw_b':(6,14)}
 kt='''package com.teamcargo.pomogayka.rig
 
 // Сгенерировано build_rig.py — координаты слоёв лисёнка в пространстве рига 400×400.
@@ -173,10 +198,13 @@ for n in order:
 kt+='''    )
     val EYE_L = floatArrayOf(%.1ff, %.1ff, %.1ff, %.1ff)
     val EYE_R = floatArrayOf(%.1ff, %.1ff, %.1ff, %.1ff)
+    /** Блики роговицы: x, y, радиус. */
+    val CATCH_L = floatArrayOf(%.1ff, %.1ff, %.1ff)
+    val CATCH_R = floatArrayOf(%.1ff, %.1ff, %.1ff)
 }
 
 class LayerDef(val name: String, val x: Float, val y: Float, val w: Float, val h: Float, val meshW: Int, val meshH: Int)
-''' % (EYE_L[0],EYE_L[1],min(EYE_L[2],EYE_L[3]),max(EYE_L[2],EYE_L[3]),EYE_R[0],EYE_R[1],(EYE_R[2]+EYE_R[3])/2,(EYE_R[2]+EYE_R[3])/2)
+''' % (EYE_L[0],EYE_L[1],min(EYE_L[2],EYE_L[3]),max(EYE_L[2],EYE_L[3]),EYE_R[0],EYE_R[1],(EYE_R[2]+EYE_R[3])/2,(EYE_R[2]+EYE_R[3])/2, *CATCH['eye_l'], *CATCH['eye_r'])
 os.makedirs(os.path.join(ROOT,'app/src/main/java/com/teamcargo/pomogayka/rig'),exist_ok=True)
 open(os.path.join(ROOT,'app/src/main/java/com/teamcargo/pomogayka/rig/RigData.kt'),'w').write(kt)
 
