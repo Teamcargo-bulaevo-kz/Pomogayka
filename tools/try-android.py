@@ -72,13 +72,12 @@ def part_play():
     cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
     away = lambda q: ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5 / (p[2]-p[0])
     sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); way = []
-    while time.time() - t0 < 2.2: way.append(round(away(pet()), 1))
+    while time.time() - t0 < 5: way.append((round(time.time() - t0, 1), round(away(pet()), 1)))
     shot('21_shoved'); say('  как понял:', sh('logcat -d -s Pomogayka:I | tail -3'))
     check('понял, что отодвинули', 'жест: отодвинули' in journal())
-    check('отодвинули — ушёл', way[-1] > 0.8, f'ширин от места: {way}')
-    near = 9
-    while time.time() - t0 < 5: near = min(near, away(pet()))
-    check('5 секунд не возвращается', 0.6 < near < 9, f'ближе всего {near:.1f}')
+    check('отодвинули — ушёл', max(w for _, w in way) > 0.8, f'(секунда, ширин от места): {way}')
+    late = [w for s, w in way if s > 2.8]
+    check('5 секунд не возвращается', bool(late) and min(late) > 0.8, f'ближе всего {min(late, default=0)}')
     # погладить пальцем: туда-сюда, не сдвигается
     p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; ev = f'input motionevent DOWN {cx} {cy}; ' + ''.join(f'input motionevent MOVE {cx + d} {cy}; ' for d in (40, -40) * 4)
     sh(f'input motionevent DOWN {cx} {cy}'); p = pet(); sh(ev.split('; ', 1)[1]); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
