@@ -768,9 +768,9 @@ class FoxBrain(
         .map { if (it.vertical) Bar(true, it.at - originSX, it.from - originSY, it.to - originSY) else Bar(false, it.at - originSY, it.from - originSX, it.to - originSX) }
 
     /** Скучно — лазает по каркасу экрана: по краям, а если разрешено видеть полоски — по кнопкам, карточкам и полям. */
-    private fun planClimb() = planClimb(null)
+    private fun planClimb() = climbOrGag(null)
 
-    private fun planClimb(gag: String?) {
+    private fun climbOrGag(gag: String?) {
         awareness.refreshBars()
         if (gag == null) queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
         var c: Climber? = null
@@ -816,7 +816,7 @@ class FoxBrain(
     private fun planGag() {
         val g = Gags.next(); log("прикол: $g")
         boredom = (boredom - 0.3f).coerceAtLeast(0f)
-        planClimb(g)
+        climbOrGag(g)
         queue += pose("happy", 700) { view.lookAtUser() }
     }
 
@@ -1576,7 +1576,7 @@ class FoxBrain(
             return
         }
         interrupt()
-        if (view.cartoon && Random.nextFloat() < 0.15f) { lastPlan = "gag"; planClimb("popeyes"); return }      // ткнули — глаза на пружинках
+        if (view.cartoon && Random.nextFloat() < 0.15f) { lastPlan = "gag"; climbOrGag("popeyes"); return }      // ткнули — глаза на пружинках
         when (Random.nextInt(8)) {
             0 -> { queue += bounce(); queue += wagBurst(1000) }
             1 -> { queue += wave(); queue += wagBurst(800) }
