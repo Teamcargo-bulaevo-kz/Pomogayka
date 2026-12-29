@@ -217,6 +217,7 @@ class FoxBrain(
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
+        if (lastFrameNs != 0L && frameTimeNanos - lastFrameNs > 300_000_000L) log("заминка ${(frameTimeNanos - lastFrameNs) / 1_000_000} мс, режим $mode")
         val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0f, 0.1f)
         lastFrameNs = frameTimeNanos
         update(dt)
@@ -1687,6 +1688,7 @@ class FoxBrain(
     }
 
     private fun endCarry(now: Long) {
+        log("отпустили: питомец ${x.toInt()},${y.toInt()}, корзинка ${basket?.x?.toInt()},${basket?.y?.toInt()} ${if (basket?.shown == true) "стоит" else "спрятана"}, через ${now - carryStart} мс")
         if (basket?.shown == true && nestArmed && overBasket) { toBasket(); return }
         basket?.hide()
         mode = Mode.AUTO

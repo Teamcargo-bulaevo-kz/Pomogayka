@@ -29,7 +29,7 @@ class Watcher(private val att: Attention) {
 
     private val info = LastInput()
     private var tick = 0; private var mouse = Point(); private var movedAt = 0L; private var clickAt = 0L
-    private val bursts = ArrayDeque<Long>()
+    private var lastAt = 0L; private var streak = 0; private var waiting = 0L; private var keyAt = 0L
     private var keys = 0; private var wheel = 0; private var first = true
     private var askedAt = 0L; @Volatile private var busy = false; @Volatile var video = false; private set
 
@@ -45,18 +45,26 @@ class Watcher(private val att: Attention) {
         if (m != mouse) { mouse = m; movedAt = now }
         user?.let { u ->
             if (((1..6).any { it != 3 && u.GetAsyncKeyState(it) < 0 })) clickAt = now          // кнопки мыши — не печать
+            if (waiting != 0L && now - waiting > 60) { waiting = 0L; if (streak < 3) single(now) }      // пачки не вышло — одиночное нажатие
             if (!u.GetLastInputInfo(info) || info.dwTime == tick) return
             val fresh = tick != 0; tick = info.dwTime
             if (!fresh || now - movedAt < 90 || now - clickAt < 150) return
-            // колесо сыплет событиями пачкой, пальцы по клавишам — реже; сразу после движения мыши — скорее колесо
-            bursts.addLast(now); while (bursts.isNotEmpty() && now - bursts.first() > 200) bursts.removeFirst()
-            if (bursts.size >= 4 || now - movedAt < 1_200) att.scroll(now) else att.key(now)
+            // колесо сыплет событиями пачкой, пальцы по клавишам — реже: ждём чуть-чуть, чтобы различить
+            streak = if (now - lastAt < 50) streak + 1 else 1
+            lastAt = now; waiting = now
+            if (streak >= 3) att.scroll(now)
         }
         mac?.let { g ->
             val k = g.CGEventSourceCounterForEventType(0, 10); val w = g.CGEventSourceCounterForEventType(0, 22)
             if (!first) { if (k != keys) att.key(now); if (w != wheel) att.scroll(now) }
             keys = k; wheel = w; first = false
         }
+    }
+
+    /** Одиночное событие: рука только что водила мышью (и не щёлкала) — щёлкнуло колесо, иначе клавиша. */
+    private fun single(now: Long) {
+        if (movedAt > clickAt + 300 && now - movedAt < 4_000) att.scroll(now)
+        else if (now - keyAt > 110) { keyAt = now; att.key(now) }                    // нажал и отпустил — одна буква
     }
 
     /** Кто-то просит не гасить экран — так делают браузеры и плееры, пока идёт видео. */

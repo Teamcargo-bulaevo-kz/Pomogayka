@@ -22,6 +22,7 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
     var shown = false; private set
     /** Питомца держат прямо над ней. */
     var hot = false
+        set(v) { if (field != v) { field = v; tick() } }
     private var k = 0f; private var v = 0f; private var heat = 0f; private var t = 0f; private var lastNs = 0L; private var ticking = false
     private val rc = AndroidRigCanvas(ctx.resources, null, true)
     private val view = object : View(ctx) {
@@ -70,6 +71,8 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
         heat += ((if (hot) 1f else 0f) - heat) * (dt * 12f).coerceAtMost(1f)
         if (!shown && k < 0.03f) { ticking = false; view.visibility = View.GONE; return }
         view.invalidate()
+        // встала и никого не ждёт — больше не перерисовываем
+        if (shown && !hot && heat < 0.01f && kotlin.math.abs(k - 1f) < 0.002f && kotlin.math.abs(v) < 0.02f) { k = 1f; v = 0f; heat = 0f; ticking = false; return }
         Choreographer.getInstance().postFrameCallback(this)
     }
 }

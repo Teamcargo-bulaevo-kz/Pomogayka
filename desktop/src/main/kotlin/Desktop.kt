@@ -864,7 +864,7 @@ fun watchTest() {
         println("$name → «$seen», клавиш ${att.keyCount}, прокруток ${att.scrollCount}, видео ${w.video}"); return seen
     }
     run("ничего", 5, 1000) {}
-    val a = run("печатаю", 5, 140) { r.keyPress(KeyEvent.VK_SHIFT); r.keyRelease(KeyEvent.VK_SHIFT) }
+    val a = run("печатаю", 6, 190) { r.keyPress(KeyEvent.VK_SHIFT); r.keyRelease(KeyEvent.VK_SHIFT) }
     run("пауза", 14, 1000) {}
     val b = run("кручу колесо", 8, 900) { repeat(6) { r.mouseWheel(1); Thread.sleep(16); w.poll(System.currentTimeMillis()) } }
     println(if (!w.works) "ИТОГ: эта система не подсказывает" else if (a == "type" && b == "scroll") "ИТОГ: всё хорошо" else "ИТОГ: ПЛОХО")

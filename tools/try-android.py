@@ -107,7 +107,9 @@ def carry(to, wait=.8):
         if p and p == pet(): break
     x, y = press(p, None); finger('DOWN', x, y); time.sleep(.8)
     for k in range(1, 5): finger('MOVE', x + (540 - x) * k / 4, y + (1000 - y) * k / 4)
-    time.sleep(.8); shot('60_carry'); say('  корзинка:', box(), 'питомец:', pet()); b = to()
+    t = time.time()
+    while time.time() - t < 6 and not box(): time.sleep(.2)
+    say('  > корзинка:', box(), 'питомец:', pet(), f'через {time.time()-t:.1f} с'); shot('60_carry'); b = to()
     if b:
         for k in range(1, 5): finger('MOVE', 540 + (b[0] - 540) * k / 4, 1000 + (b[1] - 1000) * k / 4)
     time.sleep(wait); shot('61_over'); finger('UP', *(b or (540, 1000)))
