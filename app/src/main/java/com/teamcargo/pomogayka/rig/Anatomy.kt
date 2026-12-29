@@ -27,6 +27,12 @@ internal class Build(
         private val CAT = Build(0.75f, 26f, 25f, 28f, 71f, 77f, 43f, 32f, 38f, 11f, 34f, 36f, 26f, 0.92f, 10.5f, 6f, 1.25f, 1f, 0.15f)
         private val DOG = Build(0.80f, 33f, 26f, 28f, 80f, 79f, 37f, 36f, 40f, 14f, 34f, 36f, 26f, 1.12f, 13.5f, 12f, 0.6f, 0.2f, 1f)
         fun of(pet: String) = when (pet) { "cat" -> CAT; "dog" -> DOG; else -> FOX }
+        private val kids = HashMap<String, Build>()
+        /** Малыш ([grow] < 1): ножки короче, голова и лапы относительно тела крупнее. */
+        fun of(pet: String, grow: Float): Build { if (grow > 0.995f) return of(pet); val g = (grow.coerceIn(0f, 1f) * 40).toInt()
+            return kids.getOrPut("$pet$g") { val b = of(pet); val u = 1f - g / 40f; val leg = 1f - 0.24f * u
+                Build(b.head * (1f + 0.26f * u), b.chestR * (1f - 0.04f * u), b.waistR * (1f + 0.04f * u), b.hipR, b.withers - (b.arm + b.fore + b.wrist) * (1f - leg) * 0.92f, b.rump - (b.thigh + b.shank + b.hock) * (1f - leg) * 0.78f, b.half * (1f - 0.12f * u),
+                    b.arm * leg, b.fore * leg, b.wrist * leg, b.thigh * leg, b.shank * leg, b.hock * leg, b.limb * (1f + 0.10f * u), b.paw * (1f + 0.10f * u), b.track, b.spine, b.blade * (1f - u), b.nod) } }
     }
 }
 

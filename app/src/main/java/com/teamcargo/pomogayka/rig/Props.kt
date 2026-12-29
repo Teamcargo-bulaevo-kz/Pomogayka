@@ -148,31 +148,62 @@ internal object Toys {
 }
 
 /**
- * Чем занят хозяин: печатает, листает или смотрит видео. Знает только моменты нажатий и прокруток, не их содержание.
- * Когда подключится ИИ, сюда же можно будет передавать, что именно на экране.
+ * Чем занят хозяин. Знает только то, что говорит система: когда нажимали и листали, какой звук играет (музыка или видео),
+ * идёт ли звонок и какого рода программа открыта (игра, видео, новости) — но не что в ней написано.
  */
 class Attention {
-    private val keys = ArrayDeque<Long>(); private val scrolls = ArrayDeque<Long>(); private val taps = ArrayDeque<Long>()
-    private var videoSince = 0L
+    private val keys = ArrayDeque<Long>(); private val scrolls = ArrayDeque<Long>(); private val taps = ArrayDeque<Long>(); private val turns = ArrayDeque<Long>()
+    private var videoSince = 0L; private var musicSince = 0L; private var musicEnd = 0L; private var callSince = 0L; private var appSince = 0L; private var lastScroll = 0L
     private var state = ""
     var keyCount = 0; private set
     var scrollCount = 0; private set
+    /** Перелистнули: одно движение пальца — один раз. */
+    var pageCount = 0; private set
+    /** Какого рода программа открыта: game, video, audio, social, news или пусто — неизвестно. */
+    var app = ""; private set
     val lastKey get() = keys.lastOrNull() ?: 0L
     private fun add(q: ArrayDeque<Long>, t: Long) { q.addLast(t); while (q.size > 24) q.removeFirst() }
     private fun count(q: ArrayDeque<Long>, now: Long, ms: Long) = q.count { now - it < ms }
 
     fun key(now: Long) { add(keys, now); keyCount++ }
-    /** Прокрутка приходит пачкой событий — одно движение пальца считается за одно. */
-    fun scroll(now: Long) { val l = scrolls.lastOrNull(); if (l != null && now - l < 260) return; add(scrolls, now); scrollCount++ }
+    /** Прокрутка приходит пачкой событий: пока она не прервалась, это одно движение. */
+    fun scroll(now: Long) {
+        if (now - lastScroll > 450 || now - (turns.lastOrNull() ?: 0L) > 1_500) { if (now - (turns.lastOrNull() ?: 0L) > 1_900) pageCount++; add(turns, now) }
+        lastScroll = now; val l = scrolls.lastOrNull(); if (l != null && now - l < 260) return; add(scrolls, now); scrollCount++
+    }
     /** Коснулись где-то на экране, неизвестно зачем: частые касания подряд — печатает, размеренные — листает. */
     fun tap(now: Long) { add(taps, now); if (count(taps, now, 3_500) >= 8) key(now) else if (count(taps, now, 14_000) >= 5) scroll(now) }
     fun video(on: Boolean, now: Long) { if (!on) videoSince = 0L else if (videoSince == 0L) videoSince = now }
+    fun music(on: Boolean, now: Long) { if (on) { if (musicSince == 0L) musicSince = now; musicEnd = now } else if (now - musicEnd > 4_000) musicSince = 0L }
+    fun call(on: Boolean, now: Long) { if (!on) callSince = 0L else if (callSince == 0L) callSince = now }
+    fun open(kind: String, now: Long) { if (kind != app) { app = kind; appSince = now } }
 
-    /** "type", "scroll", "video" или пусто. Чтобы не дёргаться, начинается не сразу и кончается с задержкой. */
+    /** Играет музыка (пауза между песнями не считается). Может идти вместе с любым занятием. */
+    fun musicOn(now: Long) = musicSince != 0L && now - musicSince > 3_000
+    /** Лучше помолчать: звонок, видео, музыка или игра. */
+    fun quiet(now: Long) = callSince != 0L || videoSince != 0L || musicSince != 0L || app == "game"
+
+    /** Читает: листает не спеша, с долгими остановками. */
+    private fun reading(now: Long): Boolean {
+        val p = ArrayList<Long>(); for (t in turns) if (p.isEmpty() || t - p.last() > 1_900) p += t
+        val last = p.lastOrNull() ?: return false; if (now - last > (if (state == "read") 90_000 else 45_000) || count(turns, now, 9_000) >= 4) return false
+        val need = if (app == "news" || state == "read") 2 else 3
+        val recent = p.takeLast(need); return recent.size == need && recent.zipWithNext().all { (a, b) -> b - a in 3_500..60_000 }
+    }
+
+    /** "call", "type", "game", "video", "scroll", "read" или пусто. Чтобы не дёргаться, начинается не сразу и кончается с задержкой. */
     fun mode(now: Long): String {
         val typing = count(keys, now, 5_000) >= 5 || (state == "type" && now - lastKey < 5_000)
-        val scrolling = count(scrolls, now, 12_000) >= 3 || (state == "scroll" && now - (scrolls.lastOrNull() ?: 0L) < 10_000)
-        state = if (typing) "type" else if (videoSince != 0L && now - videoSince > 2_500) "video" else if (scrolling) "scroll" else ""
+        val scrolling = count(turns, now, 12_000) >= 3 && count(turns, now, 5_000) >= 1 || (state == "scroll" && now - lastScroll < 10_000)
+        state = when {
+            callSince != 0L && now - callSince > 1_500 -> "call"
+            typing -> "type"
+            app == "game" && now - appSince > 3_000 -> "game"
+            videoSince != 0L && now - videoSince > 2_500 -> "video"
+            reading(now) -> "read"
+            scrolling -> "scroll"
+            else -> ""
+        }
         return state
     }
     /** Листает так быстро, что голова кругом. */

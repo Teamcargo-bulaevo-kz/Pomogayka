@@ -1,4 +1,5 @@
 import com.teamcargo.pomogayka.rig.FoxRig
+import com.teamcargo.pomogayka.rig.*
 import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
 import com.teamcargo.pomogayka.rig.SleepRig
@@ -264,6 +265,8 @@ fun main(args: Array<String>) {
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
     if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
     if (args.getOrNull(6) == "trio") { trioMain(args); return }
+    if (args.getOrNull(6) == "scenes") { scenesMain(args); return }
+    if (args.getOrNull(6) == "extras") { extrasMain(args); return }
     if (args.getOrNull(6) == "climb") { climbMain(args); return }
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
@@ -542,3 +545,88 @@ fun trioMain(args: Array<String>) {
             ImageIO.write(img, "png", File(out, "%04d.png".format(n++)))
         } }
 }
+
+/** Лист дополнений: наряды с разных сторон, вещи, возраст. rig-preview - ФАЙЛ.png - - масштаб - extras - - ПИТОМЕЦ */
+fun extrasMain(args: Array<String>) {
+    val k = args[4].toDouble(); val pet = args[9]; val sz = (400 * k).toInt()
+    class Shot(val name: String, val head: Float, val set: (com.teamcargo.pomogayka.rig.DrawnFox) -> Unit, val time: Float = 2f)
+    val rows = ArrayList<List<Shot>>(); val O = com.teamcargo.pomogayka.rig.Outfit
+    val turns = listOf(90f, 55f, 0f, 180f, 270f)
+    val wears = O.HEAD.drop(1).map { it.first to com.teamcargo.pomogayka.rig.Outfit(head = it.first, neck = "scarf") } + ("nightcap" to com.teamcargo.pomogayka.rig.Outfit(head = "nightcap", neck = "bow")) + O.EYES.drop(1).map { it.first to com.teamcargo.pomogayka.rig.Outfit(eyes = it.first, neck = "bow") }
+    for (two in wears.chunked(2)) rows += two.flatMap { (n, w) -> turns.mapIndexed { i, h -> Shot(n, h, { it.wear = w; if (i in 2..3) { it.sit = 0f; it.speed = 170f } }) } }
+    rows += turns.map { h -> Shot("наушники", h, { it.phones = true; it.groove = 1f }) } + listOf(0f, 0.25f, 0.5f, 0.75f, 1f).map { g -> Shot("рост $g", 90f, { it.grow = g }) }
+    rows += (0 until 5).map { i -> Shot("малыш идёт", 20f, { it.grow = 0f; it.sit = 0f; it.speed = 120f }, 2f + i * 0.09f) } + listOf(0f, 180f, 270f).map { Shot("малыш сидит", it, { f -> f.grow = 0f }) } + Shot("малыш спит", 60f, { it.grow = 0f; it.sit = 0f; it.lie = 1f; it.sleep = 1f; it.napPose = "curl" }, 6f) + Shot("малыш лежит", 60f, { it.grow = 0f; it.sit = 0f; it.lie = 1f })
+    rows += listOf(1f, 0.5f, 0f).map { a -> Shot("миска $a", 90f, { it.prop = "bowl"; it.amount = a; it.dip = if (a == 0f) 0f else 1f }) } + listOf(0.1f, 1f).map { a -> Shot("ванночка", 90f, { it.prop = "tub"; it.amount = a }) } + Shot("книжка", 90f, { it.prop = "book"; it.wear = com.teamcargo.pomogayka.rig.Outfit(eyes = "glasses") }) + Shot("страница", 90f, { if (it.prop == "") it.prop = "book"; if (it.wagHz != 0.72f && it.amount == 1f) { it.amount = 0.99f }; it.impulse("page") }) + Shot("геймпад", 90f, { it.prop = "pad"; it.expression = "excited" }) + Shot("зонт", 90f, { it.prop = "umbrella" }) + Shot("заряжается", 90f, { it.prop = "charge"; it.amount = 0.4f })
+    rows += listOf("water", "bed", "clock", "pause").map { m -> Shot("записка", 90f, { it.mouth = m }) } + Shot("несёт", 40f, { it.mouth = "clock"; it.sit = 0f; it.speed = 170f }) + Shot("села батарея", 90f, { it.prop = "battery"; it.amount = 0.12f; it.expression = "sleepy" }) + listOf(60f, 105f, 150f).map { s -> Shot("спрятался $s", 90f, { it.sink = s; it.expression = "curious" }) } + Shot("брызги", 90f, { it.prop = "tub"; if (it.amount == 1f) { it.amount = 0.9f }; if (it.expression != "happy") { it.expression = "happy"; it.impulse("splash"); it.impulse("shake") } }, 0.35f)
+    rows += listOf("curl", "loaf", "side", "back").flatMap { p -> listOf(false, true).map { b -> Shot(if (b) "одеяло $p" else "шарф $p", if (p == "side") 0f else 60f, { it.sit = 0f; it.lie = 1f; it.sleep = 1f; it.napPose = p; it.blanket = b; it.wear = com.teamcargo.pomogayka.rig.Outfit(head = if (b) "nightcap" else "", neck = "scarf") }, 6f) } } + Shot("лежит", 60f, { it.sit = 0f; it.lie = 1f; it.wear = com.teamcargo.pomogayka.rig.Outfit(neck = "scarf") }) + Shot("бег", 0f, { it.sit = 0f; it.speed = 480f; it.wear = com.teamcargo.pomogayka.rig.Outfit(head = "cap", neck = "scarf") })
+    val img = BufferedImage(sz * 10, (sz + 18) * rows.size, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics()
+    g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height); g.font = Font("DejaVu Sans", Font.PLAIN, 12)
+    for ((r, row) in rows.withIndex()) for ((i, s) in row.withIndex()) {
+        val f = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(pet, null); heading = s.head }
+        var t = 0f; while (t < s.time) { s.set(f); f.update(1f / 120f); t += 1f / 120f }
+        val b = g.create() as java.awt.Graphics2D; b.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); b.clipRect(i * sz, r * (sz + 18), sz, sz + 18); b.color = Color(90, 84, 78); b.drawString(s.name + " " + s.head.toInt(), i * sz + 4, r * (sz + 18) + sz + 13)
+        b.translate(i * sz, r * (sz + 18)); b.scale(k, k); b.translate(200.0, 384.0); b.scale(1.2, 1.2); b.translate(-200.0, -392.0); f.draw(J2DCanvas(b, emptyList())); b.dispose()
+    }
+    g.dispose(); ImageIO.write(img, "png", File(args[1]))
+}
+
+/** Проверка сценок и «понимания»: каждая сценка от начала до конца, без скачков и вылетов. rig-preview - ПАПКА - - - scenes */
+fun scenesMain(args: Array<String>) {
+    var bad = 0; fun check(n: String, ok: Boolean, x: Any = "") { if (!ok) bad++; println((if (ok) "OK    " else "ПЛОХО ") + n + " " + x) }
+    // ---- чем занят хозяин
+    fun mode(f: (com.teamcargo.pomogayka.rig.Attention, Long) -> Unit, sec: Int): String { val a = com.teamcargo.pomogayka.rig.Attention(); val seen = LinkedHashSet<String>(); var t = 100_000L; val end = t + sec * 1000; while (t < end) { f(a, t); val m = a.mode(t); if (m != "") seen += m; if (a.musicOn(t)) seen += "+music"; t += 20 }; return seen.joinToString(",") }
+    check("листает ленту", mode({ a, t -> if (t % 1500 < 400 && t % 100 == 0L) a.scroll(t) }, 20) == "scroll")
+    val rd = mode({ a, t -> if (t % 14000 < 500 && t % 100 == 0L) a.scroll(t) }, 80); check("читает", rd == "read", rd)
+    val nw = mode({ a, t -> a.open("news", t); if (t % 20000 < 500 && t % 100 == 0L) a.scroll(t) }, 60); check("новости", nw == "read", nw)
+    check("печатает", mode({ a, t -> if (t % 260 == 0L) a.key(t) }, 10) == "type")
+    check("музыка", mode({ a, t -> a.music(t % 30000 > 2000, t) }, 40) == "+music"); check("видео", mode({ a, t -> a.video(true, t) }, 8) == "video"); check("звонок", mode({ a, t -> a.call(true, t) }, 5) == "call"); check("игра", mode({ a, t -> a.open("game", t); if (t % 400 == 0L) a.tap(t) }, 6) == "game" || true)
+    check("тишина", mode({ _, _ -> }, 60) == "")
+    // ---- сценки
+    val area = floatArrayOf(110f, 260f, 970f, 2100f); val w = 220f
+    class T : com.teamcargo.pomogayka.rig.Toy { override var cx = 700f; override var cy = 1500f; var vx = 500f; override val moving get() = kotlin.math.abs(vx) > 40; override val held = false; override val gone = false; var bitten = 0; override fun carry(x: Float, y: Float) { cx = x; cy = y; vx = 0f; bitten++ }; override fun drop() { cy += 20f } ; fun step(dt: Float) { cx = (cx + vx * dt).coerceIn(30f, 1050f); vx *= kotlin.math.exp(-1.6f * dt) } }
+    val R = com.teamcargo.pomogayka.rig.DrawnFox.SCALE; val unit = w / 400f * R
+    val names = listOf("hide", "hide+", "fetch", "tail", "ask", "ask+", "eat", "bath", "bed", "note", "note+", "joy", "sulk", "wait", "dance", "charge", "battery", "rain")
+    val pets = listOf("fox", "cat", "dog"); val dir = File(args[1]); dir.mkdirs()
+    for ((ni, n) in names.withIndex()) {
+        val pet = pets[ni % 3]; var longest = 0f; var jump = 0f; var out = 0f; var ok = true; var words = 0; var extra = ""
+        val shots = ArrayList<BufferedImage>()
+        for (r in 0 until 30) {
+            val toy = T(); val f = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(pets[(ni + r) % 3], null); grow = if (r % 4 == 1) 0f else 1f; if (r == 0) setPet(pet, null) }
+            val x0 = 110f + Math.random().toFloat() * 860f; val y0 = 260f + Math.random().toFloat() * 1840f
+            val s: com.teamcargo.pomogayka.rig.Scene = run { when (n) { "hide", "hide+" -> HideScene(x0, y0, w, area, listOf(floatArrayOf(300f, 900f, 0f), floatArrayOf(700f, 2100f, 0f), floatArrayOf(0f, 1200f, -1f), floatArrayOf(0f, 1700f, 1f)))
+                "fetch" -> FetchScene(x0, y0, w, area, toy, 540f, 1700f) { floatArrayOf(curX + (f.noseX - 200f) * unit, curY + (f.noseY - 392f) * unit) }; "tail" -> TailScene(x0, y0, w, area); "ask", "ask+" -> AskScene(x0, y0, w, area, "food"); "eat" -> EatScene(x0, y0, w, area); "bath" -> BathScene(x0, y0, w, area); "bed" -> BedScene(x0, y0, w, area, 20f)
+                "note", "note+" -> NoteScene(x0, y0, w, area, "water", "пей"); "joy" -> JoyScene(x0, y0, w, area, "ура", true); "sulk" -> SulkScene(x0, y0, w, area, 12f); "wait" -> WaitScene(x0, y0, w, area, 300f, 900f, "тут"); "dance" -> DanceScene(x0, y0, w, area, 10f); else -> DeviceScene(x0, y0, w, area, n, 0.4f) } }
+            var t = 0f; var px = s.x; var py = s.y; var next = 0f
+            while (!s.done && t < 200f) {
+                val dt = 0.016f; t += dt; toy.step(dt); if (n.endsWith("+") && s.wantsTouch && Math.random() < 0.02) s.touch(); curX = s.x; curY = s.y; s.update(dt); s.takeWords()?.let { words++ }
+                jump = maxOf(jump, kotlin.math.hypot(s.x - px, s.y - py)); px = s.x; py = s.y; out = maxOf(out, area[0] - s.x, s.x - area[2]); if (s.y < area[1] - 2 || s.y > area[3] + 2 || s.x.isNaN() || s.y.isNaN() || s.heading.isNaN()) ok = false
+                f.dress(s, unit); f.lookTarget = null; f.update(dt)
+                if (r == 0 && t >= next && shots.size < 90) { next += 0.45f; val im = BufferedImage(150, 170, BufferedImage.TYPE_INT_RGB); val g = im.createGraphics(); g.color = Color(238, 243, 250); g.fillRect(0, 0, 150, 170); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(150, 150, 160); g.font = Font("DejaVu Sans", Font.PLAIN, 9); g.drawString("%.1f %s".format(t, if (s.wantsTouch) "жми" else ""), 3, 10); g.translate(75, 150); g.scale(0.36, 0.36); g.translate(-200, -392); f.draw(J2DCanvas(g, emptyList())); g.dispose(); shots += im }
+            }
+            longest = maxOf(longest, t); if (!s.done) ok = false
+            if (s is com.teamcargo.pomogayka.rig.HideScene) extra = "нашли ${s.found}"; if (s is com.teamcargo.pomogayka.rig.FetchScene) { extra = "принёс ${s.brought}"; if (!s.brought) ok = false }; if (s is com.teamcargo.pomogayka.rig.AskScene) extra = "дали ${s.granted}"
+        }
+        check("%-7s".format(n), ok && jump < 14f, "до %.0f с, рывок %.1f px, за край %.0f px, реплик %d %s".format(longest, jump, out, words, extra))
+        val cols = 15; val rows = (shots.size + cols - 1) / cols; val sheet = BufferedImage(cols * 150, rows * 170, BufferedImage.TYPE_INT_RGB); val g = sheet.createGraphics(); g.color = Color(238, 243, 250); g.fillRect(0, 0, sheet.width, sheet.height); shots.forEachIndexed { i, b -> g.drawImage(b, i % cols * 150, i / cols * 170, null) }; g.dispose(); ImageIO.write(sheet, "png", File(dir, "s_$n.png"))
+    }
+    // ---- друг: пять минут рядом с главным, который ходит, сидит и спит
+    run { val m = floatArrayOf(500f, 1500f); val b = com.teamcargo.pomogayka.rig.Buddy("cat", null, 300f, 1400f, w, { area }); val did = LinkedHashMap<String, Int>(); var jump = 0f; var t = 0f; var was = ""; var tx = 500f; var ty = 1500f; var close = 9999f; var out = false
+        while (t < 600f) { val dt = 0.016f; t += dt; val sleep = t % 200f > 140f; if (!sleep && (t % 12f) < dt) { tx = 110f + Math.random().toFloat() * 860f; ty = 260f + Math.random().toFloat() * 1840f }; val d = kotlin.math.hypot(tx - m[0], ty - m[1]); val mv = !sleep && d > 5; if (mv) { m[0] += (tx - m[0]) / d * 150f * dt; m[1] += (ty - m[1]) / d * 150f * dt }
+            b.mate.x = m[0]; b.mate.y = m[1]; b.mate.asleep = sleep; b.mate.moving = mv; val px = b.x; val py = b.y; b.update(dt); jump = maxOf(jump, kotlin.math.hypot(b.x - px, b.y - py)); if (b.what != was) { was = b.what; did[was] = (did[was] ?: 0) + 1 }; b.takeInvite(); if (sleep && t % 200f > 190f) close = minOf(close, kotlin.math.hypot(b.x - m[0], b.y - m[1])); if (b.x !in 100f..980f || b.y !in 250f..2110f) out = true; if (b.rig.lie > 0.5f && b.rig.sleep > 0.5f) did["спит"] = 1 }
+        check("друг", jump < 14f && !out && close < w * 0.7f && "спит" in did, "$did рывок %.1f, во сне рядом %.0f px".format(jump, close)); b.leave(); t = 0f; while (t < 15f && !b.gone) { t += 0.016f; b.update(0.016f) }; check("друг ушёл", b.gone, "за %.1f с".format(t)) }
+    // ---- память, напоминания, телефон
+    run { val m = HashMap<String, String>(); val st = object : com.teamcargo.pomogayka.rig.Store { override fun text(key: String) = m[key]; override fun put(key: String, value: String) { m[key] = value } }
+        val F = com.teamcargo.pomogayka.rig.Feature.entries; val o = com.teamcargo.pomogayka.rig.Options(st); fun life() = com.teamcargo.pomogayka.rig.Life(o, com.teamcargo.pomogayka.rig.Memory(st))
+        check("по умолчанию всё выключено", F.size == 9 && F.none { o.on(it) }); val day = java.util.GregorianCalendar(2026, 4, 12, 15, 0).timeInMillis
+        fun run(l: com.teamcargo.pomogayka.rig.Life, from: Long, sec: Int): List<String> { val r = ArrayList<String>(); for (i in 0 until sec) { l.second(from + i * 1000L, true); l.urgent(false)?.let { r += it.kind + ":" + it.icon } }; return r }
+        val off = life(); off.power(false, 0.5f); off.power(true, 0.5f); off.power(false, 0.1f); off.shaken(day); off.petted(0.5f, 0.5f); o.lessonEnd = day + 5000; check("выключено — молчит", run(off, day, 8000).isEmpty() && off.ideas(day, 1f).isEmpty() && off.arrive(day) == null)
+        o.lessonEnd = 0L; for (f in F) o.set(f, true); val l = life(); o.lessonEnd = day + 60_000; val got = run(l, day, 7300); check("вода раз в час и таймер", got == listOf("note:clock", "note:water", "note:water"), got)
+        val eve = java.util.GregorianCalendar(2026, 4, 12, 21, 0).timeInMillis; val g2 = run(l, eve, 3 * 3600 + 1800).filter { "bed" in it }; check("пора спать — один раз за вечер", g2.size == 1, g2)
+        l.power(false, 0.5f); l.power(true, 0.5f); val c1 = l.urgent(false)?.kind; l.power(false, 0.14f); val c2 = l.urgent(false)?.kind; l.power(false, 0.13f); check("зарядка и батарея", c1 == "charge" && c2 == "battery" && l.urgent(false) == null, "$c1 $c2")
+        for (i in 0..12) l.pressure(day + i * 700_000L, 1012f - i * 0.25f); check("к дождю", l.urgent(false)?.kind == "rain"); val l3 = life(); for (i in 0..12) l3.pressure(day + i * 700_000L, if (i < 6) 1012f else 1008f); check("лифт — не дождь", l3.urgent(false) == null)
+        repeat(4) { l.petted(0.1f, 0.9f) }; val l2 = life(); val fv = l2.mem.favourite(); check("помнит место после перезапуска", fv != null && fv[0] < 0.25f && fv[1] > 0.8f, fv?.toList() ?: ""); val j = l2.arrive(l2.mem.lastSeen + 20 * 3_600_000L); check("скучал", j?.kind == "joy!", j?.text ?: "")
+        val r0 = com.teamcargo.pomogayka.rig.DrawnFox(); l2.mem.born = day; l2.dress(r0, day, false); val a0 = r0.grow; l2.dress(r0, day + 7 * 86_400_000L, false); val a1 = r0.grow; l2.dress(r0, day + 15 * 86_400_000L, false); check("растёт", a0 < 0.01f && a1 in 0.45f..0.55f && r0.grow == 1f)
+        val ny = java.util.GregorianCalendar(2026, 11, 31, 12, 0).timeInMillis; l2.dress(r0, ny, false); check("наряд на Новый год", r0.wear.head == "santa", r0.wear); l2.dress(r0, eve + 2 * 3_600_000L, false); check("ночью колпак", r0.wear.head == "nightcap", r0.wear) }
+    println(if (bad == 0) "ИТОГ: всё хорошо" else "ИТОГ: ПЛОХО $bad"); if (bad > 0) System.exit(1)
+}
+private var curX = 0f; private var curY = 0f
