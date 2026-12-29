@@ -13,8 +13,8 @@ import android.view.accessibility.AccessibilityWindowInfo
 /**
  * «Каркас» экрана для лазанья — необязательная служба, включается вручную в «Специальных возможностях».
  *
- * Берёт ТОЛЬКО прямоугольники видимых элементов и место нажатия. Тексты, описания и содержимое полей
- * не запрашиваются. Смотрит на экран не постоянно, а лишь по просьбе питомца, пока он лазает.
+ * Берёт ТОЛЬКО прямоугольники видимых элементов, место нажатия и сам факт «сейчас печатают / листают» —
+ * чтобы питомец повторял за хозяином. Тексты, описания и содержимое полей не запрашиваются. Смотрит на экран не постоянно, а лишь по просьбе питомца, пока он лазает.
  */
 class ScreenLinesService : AccessibilityService() {
     companion object {
@@ -24,6 +24,11 @@ class ScreenLinesService : AccessibilityService() {
         @Volatile var version = 0; private set
         /** Где нажали в другом приложении — чтобы питомец мог прийти посмотреть. */
         var onClick: ((Float, Float) -> Unit)? = null
+        /** Набрали букву / прокрутили. Что именно — неизвестно. */
+        var onKey: (() -> Unit)? = null
+        var onScroll: (() -> Unit)? = null
+        /** Верх клавиатуры на экране; 0 — её нет. */
+        @Volatile var keyboardTop = 0f; private set
         val enabled get() = self != null
         fun request() { self?.scanSoon() }
     }
@@ -31,6 +36,7 @@ class ScreenLinesService : AccessibilityService() {
     private var thread: HandlerThread? = null
     private var worker: Handler? = null
     @Volatile private var pending = false
+    private var keyboardAt = 0L
 
     override fun onServiceConnected() {
         thread = HandlerThread("screen-lines").also { it.start(); worker = Handler(it.looper) }
@@ -47,7 +53,12 @@ class ScreenLinesService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        if (e?.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+        when (e?.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> { onKey?.invoke(); if (SystemClock.uptimeMillis() - keyboardAt > 2_000) { keyboardAt = SystemClock.uptimeMillis(); scanSoon() }; return }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> { onScroll?.invoke(); return }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {}
+            else -> return
+        }
         val f = onClick ?: return
         val r = Rect()
         try { (e.source ?: return).getBoundsInScreen(r) } catch (_: Exception) { return }
@@ -64,7 +75,8 @@ class ScreenLinesService : AccessibilityService() {
         val out = ArrayList<FloatArray>()
         val r = Rect()
         fun add() { if (!r.isEmpty) out += floatArrayOf(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat()) }
-        for (w in windows) if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { w.getBoundsInScreen(r); add() }   // клавиатура — тоже полка
+        keyboardTop = 0f
+        for (w in windows) if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { w.getBoundsInScreen(r); add(); if (!r.isEmpty) keyboardTop = r.top.toFloat() }   // клавиатура — тоже полка
         val until = SystemClock.uptimeMillis() + 150
         var budget = 350
         val todo = ArrayDeque<AccessibilityNodeInfo>()

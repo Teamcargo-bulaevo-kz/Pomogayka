@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var linesButton: Button
     private lateinit var batteryButton: Button
     private lateinit var stopInfo: TextView
+    private lateinit var notifyButton: Button
 
     // цвета свои для светлой и тёмной темы, чтобы телефон не перекрашивал экран сам
     private val night by lazy { (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES }
@@ -56,13 +57,19 @@ class MainActivity : Activity() {
 
         // главное — всегда сверху
         root.addView(row(
-            button("Показать", accent = true) { enableAssistant() },
-            button("Убрать") {
-                prefs.edit().putBoolean("pet_on", false).apply()
-                stopService(Intent(this, FloatingAssistantService::class.java))
-                Toast.makeText(this, "Помогайка убрана", Toast.LENGTH_SHORT).show()
+            button("Позвать", accent = true) { enableAssistant() },
+            button("В корзинку") {
+                if (!prefs.getBoolean("pet_away", false) && Settings.canDrawOverlays(this)) {
+                    startService(Intent(this, FloatingAssistantService::class.java).setAction(FloatingAssistantService.BASKET))
+                    Toast.makeText(this, "Уснёт и через 15 секунд пропадёт. Позвать — кнопкой в шторке или здесь", Toast.LENGTH_LONG).show()
+                }
             }
         ).also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(16) })
+
+        notifyButton = button("Разрешить кнопку «Позвать» в шторке") {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } }
+        root.addView(notifyButton)
 
         val pets = card(root, "Кто живёт на экране")
         for ((id, title) in listOf("fox" to "🦊\nЛисёнок", "cat" to "🐱\nКотик", "dog" to "🐶\nСобачка"))
@@ -74,11 +81,12 @@ class MainActivity : Activity() {
             button("🧺\nУбрать клубок") { command(FloatingAssistantService.BALL_OFF) }))
 
         play.addView(button("🤪  Прикол") { command(FloatingAssistantService.GAG) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
+        play.addView(button("🍿  Смотреть кино вместе (вкл/выкл)") { command(FloatingAssistantService.WATCH) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
         play.addView(button("🧗  Полазить по экрану") { command(FloatingAssistantService.CLIMB) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
 
-        val lines = card(root, "Лазанье по полоскам")
-        lines.addView(label("Без разрешения он лазает только по краям экрана. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей. " +
-            "Берутся только прямоугольники и место нажатия — тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
+        val lines = card(root, "Видеть полоски и чем ты занят")
+        lines.addView(label("Без разрешения он лазает только по краям экрана и догадывается о твоих делах по частоте касаний. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей и точно поймёт, когда ты печатаешь или листаешь. " +
+            "Берутся только прямоугольники, место нажатия и сам факт печати или прокрутки — буквы, тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
         linesButton = button("") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             Toast.makeText(this, "Найди «Помогайка: лазанье по экрану» (на Xiaomi — в «Скачанных приложениях») и включи", Toast.LENGTH_LONG).show()
@@ -120,6 +128,8 @@ class MainActivity : Activity() {
             "• Веди пальцем подальше — побежит догонять.\n" +
             "• Долгое нажатие — взять на руки. Покачай — мурлычет, потряси сильно — закружится голова.\n" +
             "• Дважды тапни — достанет клубок, ещё раз дважды — уберёт. Клубок можно бросать, а чтобы убрать — перетащи в кружок внизу.\n" +
+            "• Взял на руки — внизу появится корзинка. Опусти его туда: уснёт и через 15 секунд пропадёт. Позвать — кнопкой в шторке.\n" +
+            "• Печатаешь, листаешь ленту или смотришь видео — садится в уголок и делает то же самое.\n" +
             "• Привязанность растёт от ласки и игр и сохраняется.", 14f, cHint))
 
         val rest = card(root, "Напоминания о перерыве")
@@ -198,6 +208,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        notifyButton.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) View.GONE else View.VISIBLE
         linesButton.text = if (ScreenLinesService.enabled) "Полоски видит ✓" else "Разрешить видеть полоски"
         val free = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
         batteryButton.text = if (free) "Без ограничений ✓" else "Не усыплять"
@@ -232,7 +243,8 @@ class MainActivity : Activity() {
     private fun restartAssistant() {
         if (!Settings.canDrawOverlays(this)) return
         stopService(Intent(this, FloatingAssistantService::class.java))
-        startService(Intent(this, FloatingAssistantService::class.java))
+        // спал в корзинке — новый питомец вылезет из неё
+        startService(Intent(this, FloatingAssistantService::class.java).apply { if (prefs.getBoolean("pet_away", false)) action = FloatingAssistantService.CALL })
     }
 
     private fun enableAssistant() {
@@ -242,7 +254,7 @@ class MainActivity : Activity() {
             return
         }
         prefs.edit().putBoolean("pet_on", true).apply()
-        startService(Intent(this, FloatingAssistantService::class.java))
-        Toast.makeText(this, "Помогайка появилась на экране", Toast.LENGTH_SHORT).show()
+        startService(Intent(this, FloatingAssistantService::class.java).setAction(FloatingAssistantService.CALL))
+        Toast.makeText(this, "Просыпается и вылезает из корзинки", Toast.LENGTH_SHORT).show()
     }
 }

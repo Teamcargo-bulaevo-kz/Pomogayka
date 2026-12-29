@@ -1,0 +1,75 @@
+package com.teamcargo.pomogayka
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.os.Build
+import android.view.Choreographer
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import com.teamcargo.pomogayka.rig.Basket
+import com.teamcargo.pomogayka.rig.DrawnFox
+
+/**
+ * Корзинка в своём окошке под питомцем: выпрыгивает, когда его взяли на руки, и ждёт внизу экрана.
+ * Касания не ловит. Пока питомец внутри, корзинку рисует он сам, а это окошко спрятано.
+ */
+class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: Int, private val h: Int) : Choreographer.FrameCallback {
+    /** Левый верхний угол окна — как у окна питомца, который в ней сидит. */
+    var x = 0f; private set
+    var y = 0f; private set
+    var shown = false; private set
+    /** Питомца держат прямо над ней. */
+    var hot = false
+    private var k = 0f; private var v = 0f; private var heat = 0f; private var t = 0f; private var lastNs = 0L; private var ticking = false
+    private val rc = AndroidRigCanvas(ctx.resources, null, true)
+    private val view = object : View(ctx) {
+        override fun onDraw(c: Canvas) {
+            val u = width / 400f * DrawnFox.SCALE
+            c.save(); c.translate(width / 2f, height - width * PetAvatarView.GROUND); c.scale(u, u); c.translate(-200f, -392f)
+            rc.canvas = c; Basket.empty(rc, k, heat, t); rc.canvas = null
+            c.restore()
+        }
+    }
+    private val params = WindowManager.LayoutParams(
+        w, h, if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START; title = "pomogayka-basket" }
+
+    init {
+        if (Build.VERSION.SDK_INT >= 29) view.isForceDarkAllowed = false
+        view.visibility = View.GONE
+        try { wm.addView(view, params) } catch (_: Exception) {}
+    }
+
+    fun place(nx: Float, ny: Float) {
+        x = nx; y = ny; params.x = nx.toInt(); params.y = ny.toInt()
+        try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+    }
+
+    /** Появиться; [now] — сразу целиком: питомец только что был внутри. */
+    fun show(now: Boolean = false) {
+        shown = true
+        if (now) { k = 1f; v = 0f; heat = 0f }
+        view.visibility = View.VISIBLE; view.invalidate(); tick()
+    }
+    fun hide(now: Boolean = false) {
+        shown = false; hot = false
+        if (now) { k = 0f; v = 0f; view.visibility = View.GONE } else tick()
+    }
+    fun remove() { ticking = false; Choreographer.getInstance().removeFrameCallback(this); try { wm.removeView(view) } catch (_: Exception) {} }
+
+    private fun tick() { if (!ticking) { ticking = true; lastNs = 0L; Choreographer.getInstance().postFrameCallback(this) } }
+
+    override fun doFrame(ns: Long) {
+        if (!ticking) return
+        val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1e9f).coerceIn(0f, 0.04f); lastNs = ns
+        t += dt; v += (((if (shown) 1f else 0f) - k) * 260f - v * 19f) * dt; k = (k + v * dt).coerceAtLeast(0f)
+        heat += ((if (hot) 1f else 0f) - heat) * (dt * 12f).coerceAtMost(1f)
+        if (!shown && k < 0.03f) { ticking = false; view.visibility = View.GONE; return }
+        view.invalidate()
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+}

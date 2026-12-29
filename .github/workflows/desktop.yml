@@ -24,6 +24,11 @@ jobs:
       - name: Self test (рисует кадры без экрана)
         shell: bash
         run: java -Djava.awt.headless=true -jar desktop/build/libs/Pomogayka.jar --selftest selftest.png
+      - name: Замечает ли печать и колесо мыши (Windows, macOS)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -jar desktop/build/libs/Pomogayka.jar --watch
       - name: Package app (с встроенной Java)
         shell: bash
         run: |

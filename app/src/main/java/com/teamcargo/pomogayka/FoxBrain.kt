@@ -4,9 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
+import com.teamcargo.pomogayka.rig.Attention
 import com.teamcargo.pomogayka.rig.Climber
 import com.teamcargo.pomogayka.rig.Gags
 import com.teamcargo.pomogayka.rig.Bar
+import com.teamcargo.pomogayka.rig.NestShow
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
@@ -64,7 +66,13 @@ class FoxBrain(
     /** Создать клубок с центром в точке экрана (окно клубка делает сервис). */
     private val makeBall: ((Float, Float) -> YarnBall)? = null,
     /** fox, cat, dog — от этого зависят привычки и реплики. */
-    private val pet: String = "fox"
+    private val pet: String = "fox",
+    /** Корзинка; null — убирать некуда (пушистый лисёнок из картинок). */
+    private val basket: BasketWindow? = null,
+    /** Улёгся в корзинку (true) или вылез из неё (false). */
+    private val onNest: (Boolean) -> Unit = {},
+    /** Пропал вместе с корзинкой — можно всё выключать. */
+    private val onAway: () -> Unit = {}
 ) : Choreographer.FrameCallback {
 
     // ---- клубок ----
@@ -175,10 +183,12 @@ class FoxBrain(
     private var stepLeft = false
     private var lastKnead = 0L
 
-    fun start() {
+    /** [fromBasket] — позвали: появляется корзинка, он просыпается и вылезает. */
+    fun start(fromBasket: Boolean = false) {
         if (running) return
         running = true
-        if (!greeted) { greeted = true; queue += pause(600); queue += hello(); queue += settle() }
+        if (fromBasket && basket != null && view.cartoon) { greeted = true; view.vanish(true, now = true); placeBasket(); climbOut(true) }
+        else if (!greeted) { greeted = true; queue += pause(600); queue += hello(); queue += settle() }
         lastFrameNs = 0L
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -188,7 +198,7 @@ class FoxBrain(
      * "jump" — подскок от радости, "hello" — помахать, "turn" — псевдо-3D разворот.
      */
     fun playOnce(name: String) {
-        if (sleeping || mode != Mode.AUTO) return
+        if (nest != null || sleeping || mode != Mode.AUTO) return
         interrupt()
         when (name) {
             "jump" -> { queue += bounce(); queue += wagBurst(900) }
@@ -213,6 +223,150 @@ class FoxBrain(
         Choreographer.getInstance().postFrameCallback(this)
     }
 
+    // =====================================================================
+    // Корзинка: убрать и позвать
+    // =====================================================================
+
+    private var nest: NestShow? = null
+    private var nestArmed = false          // уже отнесли в сторону — можно класть
+    private val foot get() = petH - PetAvatarView.GROUND * petW
+    private val basketY get() = maxY - 40 * density      // над кнопками навигации
+
+    /** Корзинка у нижнего края, но не под самим питомцем. */
+    private fun placeBasket() {
+        val b = basket ?: return
+        if (b.shown) return
+        val spots = listOf(0.5f, 0.95f, 0.05f).map { it * maxX }
+        b.place(spots.firstOrNull { hypot(it - x, basketY - y) > petW * 1.6f } ?: spots.maxByOrNull { abs(it - x) }!!, basketY)
+    }
+    private val overBasket get() = basket != null && abs(x - basket.x) < petW * 0.75f && y > basket.y - petW * 0.9f
+
+    /** В корзинку: запрыгивает, засыпает и через 15 секунд пропадает вместе с ней. */
+    fun toBasket() {
+        val b = basket
+        if (b == null || !view.cartoon) { onNest(true); onAway(); return }
+        if (nest?.out == false) return
+        log("в корзинку")
+        touching = false; mode = Mode.AUTO; view.carried = false
+        interrupt(); sleeping = false; view.showZ = false; view.roll = 0f; pendingTapAt = -1
+        takeBall(); placeBasket(); if (!b.shown) b.show()
+        nest = NestShow(false, x, y, b.x, b.y, petW.toFloat())
+        onNest(true)
+    }
+
+    /** Позвать обратно. Если он и так гуляет — поздоровается. */
+    fun call() {
+        val n = nest
+        if (n == null) { if (mode == Mode.AUTO && !sleeping && !view.rigBusy) playOnce("hello"); return }
+        if (!n.out && n.landed) climbOut(false)
+    }
+
+    private fun climbOut(fresh: Boolean) {
+        val b = basket ?: return
+        log("вылезает из корзинки")
+        interrupt(); sleeping = false; view.showZ = false
+        val side = if (b.x > maxX / 2f) -1f else 1f
+        x = b.x; y = b.y; view.boxOn(true); view.vanish(false)
+        nest = NestShow(true, b.x, b.y, (b.x + side * petW * 1.2f).coerceIn(0f, maxX), maxY.coerceAtMost(b.y), petW.toFloat(), if (fresh) 0f else NestShow.POP)
+        onNest(false)
+    }
+
+    /** Вытащили из корзинки: она стоит на месте, пока его держат. */
+    private fun pulledOut() {
+        val n = nest ?: return
+        nest = null; view.nesting = false; view.vanish(false); view.lift = 0f
+        if (n.inside) { view.boxOn(false); basket?.show(now = true) }
+        nestArmed = false; onNest(false)
+    }
+
+    private fun updateNest(n: NestShow, dt: Float) {
+        val b = basket ?: return
+        n.update(dt)
+        x = n.x; y = n.y
+        view.nesting = true; view.lift = n.lift; view.crouch = n.crouch; view.stretch = n.stretch; view.expression = n.face
+        view.headingTo = 90f; view.pose = if (n.lift > 0.01f) "stand" else null
+        view.setFrame(if (n.sleep) "sleep" else "idle")
+        view.boxOn(n.inside); view.vanish(n.gone)
+        if (n.alone) { if (!b.shown) b.show(now = true) } else if (b.shown) b.hide(now = true)
+        if (n.toUser) view.lookAtUser() else view.lookAway()
+        n.takeImpulse()?.let { if (it == "thud") view.boxThud() else if (it == "land") view.puff() else view.rigImpulse(it) }
+        if (!n.done) return
+        nest = null; view.nesting = false
+        if (n.out) { b.hide(); view.face(n.x - b.x); relax(); queue += hello(); queue += settle(); lastPlan = "seek" }
+        else { log("убран"); stop(); onAway() }
+    }
+
+    // =====================================================================
+    // Чем занят хозяин: печатает, листает, смотрит видео
+    // =====================================================================
+
+    /** Сюда сервис сообщает о нажатиях и прокрутках; сюда же потом расскажет ИИ. */
+    val att = Attention()
+    private var attending = ""
+    private var stayUntil = 0L            // посадили в другое место — смотрит оттуда, в угол не бежит
+    private var seenKeys = 0
+    private var seenScrolls = 0
+
+    private fun watchOwner(now: Long) {
+        val m = att.mode(now)
+        if (m == "" || attending != "" || mode != Mode.AUTO || touching || sleeping || tired || nest != null || view.rigBusy || now - climbAt < 400 || ball != null || now < avoidUntil || !view.cartoon) return
+        interrupt(); planAttend(m)
+    }
+
+    /** Где сидеть: нижний угол, а когда печатают — над клавиатурой. */
+    private fun corner(typing: Boolean): FloatArray {
+        val cx = if (x > maxX / 2f) maxX else 0f
+        if (!typing) return floatArrayOf(cx, maxY - 36 * density)
+        val top = ScreenLinesService.keyboardTop.takeIf { it > dm.heightPixels * 0.3f }?.minus(originSY) ?: (dm.heightPixels * 0.58f)
+        return floatArrayOf(cx, (top - 58 * density - foot).coerceIn(minY, maxY))      // строка ввода остаётся видна
+    }
+
+    /** Сидит в уголке: печатает вместе с тобой, провожает ленту глазами или смотрит видео с попкорном. */
+    private fun planAttend(m: String) {
+        attending = m; lastPlan = m; log("занятие: вместе с хозяином — $m")
+        val now0 = SystemClock.uptimeMillis()
+        if (now0 > stayUntil) { val c = corner(m == "type"); queue += travel(c[0], c[1], run = m == "type") }
+        var next = 0L; var munch = 0L; var follow = 0f; var last = 0L
+        lateinit var me: Step
+        me = Step(36_000_000L, onStart = {
+            resetPose(); view.setFrame("idle"); seenKeys = att.keyCount; seenScrolls = att.scrollCount
+            last = SystemClock.uptimeMillis(); munch = last + 1_500; next = last + 2_500
+            view.face(if (x > maxX / 2f) -1f else 1f)
+        }, onUpdate = { _ ->
+            val now = SystemClock.uptimeMillis(); val dt = (now - last) / 1000f; last = now
+            val side = if (x > maxX / 2f) -1f else 1f; val w = dm.widthPixels; val h = dm.heightPixels
+            if (att.mode(now) != m) { me.ms = 0; view.prop = "" }
+            else when (m) {
+                "type" -> {
+                    view.prop = "keys"; view.headingTo = 90f
+                    if (att.keyCount != seenKeys) { seenKeys = att.keyCount; view.rigImpulse("key") }
+                    val quiet = now - att.lastKey > 1_300
+                    view.expression = if (quiet) "curious" else "excited"
+                    if (quiet) view.lookAtUser() else view.lookAt(petW / 2f, petH * 1.1f)
+                }
+                "scroll" -> {
+                    view.headingTo = 90f - side * 48f; follow = max(0f, follow - dt * 1.3f)
+                    if (att.scrollCount != seenScrolls) { seenScrolls = att.scrollCount; follow = 1f
+                        view.rigImpulse(if (att.frantic(now)) "dizzy" else if (seenScrolls % 4 == 0) "bat" else "swipe") }
+                    lookScreen(w * 0.5f, h * (0.45f + 0.35f * (follow * 2f - 1f)))
+                    if (now > next) { next = now + Random.nextLong(3_000, 7_000); view.expression = listOf("curious", "happy", "surprised", null).random(); if (Random.nextFloat() < 0.35f) view.rigImpulse("hearts") }
+                }
+                else -> {
+                    view.prop = "popcorn"; view.headingTo = 270f + side * 52f; lookScreen(w * 0.5f, h * 0.4f)
+                    if (att.scrollCount != seenScrolls) { seenScrolls = att.scrollCount; view.rigImpulse("swipe"); view.expression = "curious"; next = now + 2_500 }      // следующий ролик
+                    if (now > munch) { munch = now + Random.nextLong(1_600, 4_600); view.rigImpulse("munch") }
+                    if (now > next) { next = now + Random.nextLong(3_000, 8_000); val r = Random.nextFloat()
+                        view.headTurn = if (r < 0.2f) -side * 100f else 0f; view.expression = if (r < 0.2f) "happy" else if (r < 0.35f) "surprised" else null
+                        if (r in 0.2f..0.3f) view.rigImpulse("startle") }
+                }
+            }
+        })
+        queue += me
+        queue += Step(900, onStart = { attending = ""; relax(); view.expression = "happy"; if (m == "type") view.rigImpulse("hearts") else view.lookAtUser() })
+        queue += Step(0, onStart = { relax(); if (m == "video") speak(listOf("А ещё серию?", "Хорошее кино!", "Попкорн кончился…").random(), 0.3f) else if (m == "type") speak(listOf("Уф, мы всё написали!", "Я тоже печатал!").random(), 0.3f) })
+        boredom = (boredom - 0.3f).coerceAtLeast(0f)
+    }
+
     private fun save() {
         prefs.edit().putFloat("fox_energy", energy).putFloat("fox_affection", affection).apply()
     }
@@ -224,6 +378,7 @@ class FoxBrain(
     private fun update(dt: Float) {
         val now = SystemClock.uptimeMillis()
         updateNeeds(dt, now)
+        watchOwner(now)
 
         if (pendingTapAt >= 0 && now - pendingTapAt > 260) { pendingTapAt = -1; onSingleTap() }
         checkLongPress()
@@ -234,7 +389,8 @@ class FoxBrain(
             Mode.CARRY -> updateCarry(dt)
             Mode.PET -> updatePet(dt, now)
             // коснулись — замирает и ждёт, что будет: погладят, толкнут или возьмут; из-под пальца не уходит
-            else -> if (touching && !decided) {
+            else -> if (nest != null) { if (!(touching && nest!!.landed)) updateNest(nest!!, dt); if (!running) return }
+            else if (touching && !decided) {
                 curStart += (dt * 1000f).toLong()
                 if (now - climbAt < 200) { climbAt = now; view.climbSpeed = 0f }
             } else runQueue(now)
@@ -273,7 +429,7 @@ class FoxBrain(
     }
 
     private fun interrupt() {
-        queue.clear(); cur = null
+        queue.clear(); cur = null; attending = ""
         view.lift = 0f
         relax()
     }
@@ -317,7 +473,7 @@ class FoxBrain(
     /** Сидит как обычно: не лежит, не отвернулся, рука и бабочка убраны. */
     private fun resetPose() {
         view.pose = null; view.headingTo = Float.NaN; view.headTurn = 0f; view.bowing = false
-        view.pace = 0f; view.hand = 0f; view.fly = null
+        view.pace = 0f; view.hand = 0f; view.fly = null; view.prop = ""
         view.climbHeading = Float.NaN; view.airborne = false
         view.stopGag()
     }
@@ -681,7 +837,7 @@ class FoxBrain(
     }
 
     private fun planAuto() {
-        relax()
+        relax(); attending = ""
         if (tired) { planTired(); return }
         val night = isNight()
         val now = SystemClock.uptimeMillis()
@@ -812,9 +968,9 @@ class FoxBrain(
         boredom = (boredom - 0.4f).coerceAtLeast(0f); energy = (energy - 0.02f).coerceAtLeast(0f)
     }
 
-    /** Мультяшный прикол: глаза на пружинках, бег по воздуху, блин об край экрана, карандашный набросок, дырка в экране. */
+    /** Повадка зверька или мультяшный прикол: бег по воздуху, блин об край экрана, карандашный набросок, дырка в экране. */
     private fun planGag() {
-        val g = Gags.next(); log("прикол: $g")
+        val g = Gags.next(pet); log("прикол: $g")
         boredom = (boredom - 0.3f).coerceAtLeast(0f)
         climbOrGag(g)
         queue += pose("happy", 700) { view.lookAtUser() }
@@ -822,6 +978,7 @@ class FoxBrain(
 
     /** Кнопка «Прикол». */
     fun gagFromButton() {
+        if (nest != null) { call(); return }
         if (mode != Mode.AUTO || view.rigBusy || !view.cartoon) return
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
         interrupt(); lastPlan = "gag"; planGag()
@@ -829,6 +986,7 @@ class FoxBrain(
 
     /** Кнопка «Полазить». */
     fun climbFromButton() {
+        if (nest != null) { call(); return }
         if (mode != Mode.AUTO || view.rigBusy) return
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
         interrupt(); lastPlan = "climb"; planClimb()
@@ -887,7 +1045,8 @@ class FoxBrain(
         val now = SystemClock.uptimeMillis()
         touchSeenAt = now
         if (sx > 1f || sy > 1f) { touchX = sx; touchY = sy; awareness.rememberTouch(sx, sy) } else { touchX = Float.NaN; touchY = Float.NaN }
-        if (mode != Mode.AUTO || sleeping || tired || view.rigBusy || ball?.held == true || now < avoidUntil) return
+        if (!ScreenLinesService.enabled) att.tap(now)      // без разрешения видны только сами касания: по их частоте и догадывается
+        if (nest != null || attending != "" || mode != Mode.AUTO || sleeping || tired || view.rigBusy || ball?.held == true || now < avoidUntil) return
         if (!touchX.isNaN()) lookScreen(touchX, touchY)
         if (now < mischiefAfter || lastPlan == "mischief") return
         if (Random.nextFloat() < 0.05f + 0.10f * character.playfulness + 0.06f * character.curiosity) {
@@ -1079,6 +1238,8 @@ class FoxBrain(
     // =====================================================================
 
     fun onScreenOff() {
+        // погасили экран, пока он засыпал в корзинке, — досматривать некому, убираем сразу
+        nest?.let { if (!it.out && it.landed) { nest = null; log("убран"); stop(); onAway() }; return }
         screenAwake = false
         interrupt()
         sleeping = true
@@ -1089,6 +1250,7 @@ class FoxBrain(
 
     /** Экран разблокирован. [awayMs] — сколько тебя не было. */
     fun onUnlock(awayMs: Long) {
+        if (nest != null) return
         screenAwake = true
         start()
         mode = Mode.AUTO
@@ -1113,10 +1275,11 @@ class FoxBrain(
     }
 
     /** Напоминание о перерыве: лисёнок устал. */
-    fun onTired() { tired = true; interrupt() }
+    fun onTired() { if (nest != null) return; tired = true; interrupt() }
 
     /** Перерыв начался — засыпает. */
     fun onBreakStart() {
+        if (nest != null) return
         tired = false
         if (sleeping) return
         interrupt(); mode = Mode.AUTO
@@ -1126,6 +1289,7 @@ class FoxBrain(
 
     /** Перерыв закончился — просыпается довольный. */
     fun onBreakOver() {
+        if (nest != null) return
         tired = false
         energy = max(energy, 0.85f)
         mode = Mode.AUTO
@@ -1147,18 +1311,20 @@ class FoxBrain(
                 downT = now; downX = fx; downY = fy; lastFX = fx; lastFY = fy
                 strokePath = 0f; originX = x; originY = y
                 trail.clear(); trail.addLast(floatArrayOf(0f, fx, fy))
-                attention()
+                if (nest == null) attention()
             }
             MotionEvent.ACTION_MOVE -> {
                 strokePath += hypot(fx - lastFX, fy - lastFY)
                 lastFX = fx; lastFY = fy
                 trail.addLast(floatArrayOf(rt(now), fx, fy))
                 while (trail.size > 2 && rt(now) - trail.first()[0] > 1500) trail.removeFirst()
-                if (!decided) decideGesture(now, fx, fy)
+                if (nest != null) { if (!decided && nest!!.landed && hypot(fx - downX, fy - downY) > slop * 2f) startCarry(now) }      // потянули — вытащили из корзинки
+                else if (!decided) decideGesture(now, fx, fy)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 touching = false
                 awareness.rememberTouch(fx, fy)
+                if (nest != null) { if (mode == Mode.CARRY) endCarry(now) else view.rigImpulse("flick"); return true }      // ткнули спящего — только ушком дёрнул
                 if (!decided && now - downT < 350 && hypot(fx - downX, fy - downY) < slop) registerTap(now)
                 else if (!decided) {
                     // коротко смахнули — отодвинули; провели медленно — погладили
@@ -1181,7 +1347,7 @@ class FoxBrain(
     /** Долгое удержание без движения — взять на руки. */
     private fun checkLongPress() {
         val now = SystemClock.uptimeMillis()
-        if (touching && !decided && now - downT > 450 && hypot(lastFX - downX, lastFY - downY) < slop) startCarry(now)
+        if (touching && !decided && nest?.landed != false && now - downT > 450 && hypot(lastFX - downX, lastFY - downY) < slop) startCarry(now)
     }
 
     /** Время относительно начала касания (float-точности хватает). */
@@ -1197,6 +1363,7 @@ class FoxBrain(
     private fun shove(dx: Float, dy: Float) {
         mode = Mode.AUTO
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
+        if (attending != "" || att.mode(SystemClock.uptimeMillis()) != "") stayUntil = SystemClock.uptimeMillis() + 180_000
         interrupt()
         keepAway()
         val d = max(1f, hypot(dx, dy)); val dist = petW * rndF(1.7f, 2.4f)
@@ -1403,6 +1570,7 @@ class FoxBrain(
 
     /** Кнопка «Погладить». */
     fun petFromButton() {
+        if (nest != null) { call(); return }
         if (mode != Mode.AUTO || view.rigBusy) return
         if (sleeping) {   // спящего гладят тихонько, не будя
             interrupt()
@@ -1415,6 +1583,7 @@ class FoxBrain(
 
     /** Дать клубок. */
     fun giveBall() {
+        if (nest != null) { call(); return }
         if (ball != null) { ballBoredUntil = 0L; ball?.kick(view.facing * 500f * density, 0f); return }
         if (sleeping) wake()
         val b = makeBall?.invoke(foxCX + view.facing * petW * 0.55f, y + petH * 0.8f) ?: return
@@ -1463,6 +1632,9 @@ class FoxBrain(
     private fun startCarry(now: Long) {
         log("жест: взяли на руки, ${now - downT} мс")
         decided = true
+        if (attending != "" || att.mode(now) != "") stayUntil = now + 180_000      // пересадят — оттуда и будет смотреть
+        nestArmed = true
+        if (nest != null) pulledOut()
         interrupt()
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
         mode = Mode.CARRY
@@ -1494,6 +1666,11 @@ class FoxBrain(
         val ay = (vy - carryVY) / max(dt, 0.001f)
         carryVY = vy
         x = nx; y = ny
+        basket?.let { b ->
+            if (view.cartoon && SystemClock.uptimeMillis() - carryStart > 250) { placeBasket(); if (!b.shown) b.show() }
+            if (!nestArmed && hypot(x - b.x, min(y, maxY) - b.y) > petW * 1.1f) nestArmed = true
+            b.hot = b.shown && nestArmed && overBasket
+        }
         // трясут: аккуратное покачивание — мурчит, сильная тряска — кружится голова, дальше — обморок
         val an = hypot(ax, ay) / petW
         shakeE += (an - shakeE) * (1f - exp(-dt / 0.45f))
@@ -1510,6 +1687,8 @@ class FoxBrain(
     }
 
     private fun endCarry(now: Long) {
+        if (basket?.shown == true && nestArmed && overBasket) { toBasket(); return }
+        basket?.hide()
         mode = Mode.AUTO
         view.carried = false
         queue.clear()
@@ -1576,7 +1755,6 @@ class FoxBrain(
             return
         }
         interrupt()
-        if (view.cartoon && Random.nextFloat() < 0.15f) { lastPlan = "gag"; climbOrGag("popeyes"); return }      // ткнули — глаза на пружинках
         when (Random.nextInt(8)) {
             0 -> { queue += bounce(); queue += wagBurst(1000) }
             1 -> { queue += wave(); queue += wagBurst(800) }

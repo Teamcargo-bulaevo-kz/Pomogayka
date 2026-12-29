@@ -157,6 +157,23 @@ class Climber(
                 queue += act(if (d > 0) "splatR" else "splatL")
                 queue += go(clampX(wall - d * size * 0.6f), clampY(y + size * 0.3f))
             }
+            "pounce" -> {   // лисёнок мышкует: прислушался, подобрался, высоко подпрыгнул и нырнул носом вниз
+                val x1 = clampX(x + room * size * 1.05f)
+                queue += Move("aim", x1, y, sec = 0.5f); queue += Move("cue", name = if (room > 0) "listenR" else "listenL"); queue += Move("aim", x1, y, sec = 0.9f)
+                queue += Move("cue", name = "listenR"); queue += Move("wiggle", x1, y, sec = 0.85f)
+                queue += Move("dive", x1, y); queue += Move("stuck", sec = 1.25f); queue += Move("cue", name = "shake"); queue += Move("sit", sec = 1.1f)
+            }
+            "sneak" -> {   // крадётся на полусогнутых, замирает, оглядывается — и прыг
+                val a = clampX(x + room * size * 0.55f); val b = clampX(x + room * size * 1.0f)
+                queue += Move("creep", a, y, v = size * 0.33f); queue += Move("freeze", sec = 1f); queue += Move("creep", b, y, v = size * 0.33f); queue += Move("freeze", sec = 0.7f)
+                queue += Move("wiggle", b + room * size, y, sec = 0.6f); queue += Move("leap", clampX(x + room * size * 1.7f), y); queue += Move("cue", name = "hearts"); queue += Move("sit", sec = 1.2f)
+            }
+            "dot" -> {   // котик гоняется за солнечным зайчиком
+                val a = clampX(x + room * size * 1.1f); val b = clampX(a - room * size * 1.7f); val e = clampX(b + room * size * 0.9f)
+                queue += Move("cue", name = "dot"); queue += Move("wiggle", a, y, sec = 0.8f); queue += Move("dash", a, y, v = size * 1.9f)
+                queue += Move("aim", b, y, sec = 0.4f); queue += Move("dash", b, y, v = size * 2.1f); queue += Move("wiggle", e, y, sec = 0.7f); queue += Move("leap", e, y)
+                queue += act("dotnose")
+            }
             else -> queue += act(gag)
         }
     }
@@ -394,6 +411,12 @@ class Climber(
             "airrun" -> { pose = "walk"; face = "excited"; air = true; bar = null; wantAt = Float.NaN }
             "hover" -> { pose = "walk"; face = "excited"; air = true }
             "drop" -> { face = "surprised"; air = true; heading = 90f }
+            "cue" -> impulse = m.name
+            "wiggle" -> { face = "excited"; lookX = m.x; lookY = m.y; if (abs(m.x - x) > 4f) heading = if (m.x > x) 0f else 180f }
+            "creep" -> { pose = "walk"; face = "curious"; if (abs(m.x - x) > 1f) heading = if (m.x > x) 0f else 180f }
+            "freeze" -> { face = "curious"; heading = if (heading > 90f) 128f else 52f }
+            "dive" -> { face = "excited"; heading = if (m.x >= x) 0f else 180f }
+            "stuck" -> face = "excited"
             "act" -> { pose = "sit"; heading = 90f; face = "happy"; impulse = m.name }
             "end" -> done = true
         }
@@ -438,7 +461,19 @@ class Climber(
         "slide" -> {   // не удержался — съезжает по стенке
             val u = smooth(t / m.sec); y = y0 + (m.y - y0) * u; crouch = 0.4f; t >= m.sec
         }
-        "slip" -> true
+        "slip", "cue" -> true
+        "wiggle" -> { crouch = 0.95f * smooth(t / 0.2f); roll = 2.2f * sin(t * 24f) * smooth((t - 0.2f) / 0.1f); val o = t >= m.sec; if (o) roll = 0f; o }      // виляет попой перед прыжком
+        "creep" -> { crouch = 0.9f; val s = min(abs(m.x - x), m.v * dt); x += sign(m.x - x) * s; speed = m.v; abs(m.x - x) < 0.5f }
+        "freeze" -> { crouch = 0.9f; t >= m.sec }
+        "dive" -> {
+            val u = min(1f, t / 0.85f); val d = if (heading < 90f) 1f else -1f; air = u < 1f; stretch = 0.6f
+            x = x0 + (m.x - x0) * u; y = y0 - 4f * min(size * 0.85f, max(size * 0.2f, y0 - stand[1])) * u * (1f - u); roll = d * (-30f + 78f * smooth(u))
+            if (u >= 1f) { y = y0; stretch = 0f; impulse = "land" }; u >= 1f
+        }
+        "stuck" -> {   // нос в «снегу», попа кверху, хвост виляет
+            val d = if (heading < 90f) 1f else -1f; val k = 1f - smooth((t - m.sec + 0.3f) / 0.3f)
+            roll = d * (48f + 4f * sin(t * 19f)) * k; crouch = 0.3f * k; val o = t >= m.sec; if (o) roll = 0f; o
+        }
         "dash", "airrun" -> {   // бежит, не притормаживая
             val total = max(1f, abs(m.x - x0)); val v = m.v * (if (m.kind == "airrun") 1f else min(1f, 0.35f + t * 2.5f))
             val s = min(abs(m.x - x), v * dt); x += sign(m.x - x) * s

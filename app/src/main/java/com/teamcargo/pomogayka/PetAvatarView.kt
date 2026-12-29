@@ -119,6 +119,18 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Положение окна на экране — по нему риг считает инерцию ушей, головы и хвоста. */
     fun setWorld(x: Float, y: Float) { worldX = x; worldY = y }
 
+    // ---------- корзинка и игрушки (мультяшные питомцы) ----------
+    /** Сидит в корзинке: рисуется вместе с ней. */
+    fun boxOn(on: Boolean) { drawn.boxOn(on) }
+    fun boxThud() { drawn.boxThud() }
+    /** Пропал вместе с корзинкой (плавно) или появился снова. */
+    fun vanish(on: Boolean, now: Boolean = false) { drawn.away = if (on) 1f else 0f; if (now) drawn.hideNow() }
+    /** popcorn — ведёрко попкорна, keys — клавиатура, пусто — ничего. */
+    var prop = ""
+        set(v) { field = v; drawn.prop = v }
+    /** Стоит в корзинке: не считать, что он идёт, хотя окно двигается. */
+    var nesting = false
+
     /** Прервать мультяшный прикол. */
     fun stopGag() { if (cartoon) drawn.stopGag() }
 
@@ -275,7 +287,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val v = kotlin.math.hypot(velX, velY) / unit
         val f = drawn
         val driven = !climbHeading.isNaN()
-        val moving = !driven && !carried && v > 28f
+        val moving = !driven && !carried && !nesting && v > 28f
         if (moving) { lastMoveAt = now; f.heading = (kotlin.math.atan2(velY, velX) * 180f / PI.toFloat() + 360f) % 360f }
         f.speed = if (driven) climbSpeed / unit else if (moving && lift < 0.01f) v else pace
         f.shadow = if (airborne || abs(roll) > 20f) 0f else 1f

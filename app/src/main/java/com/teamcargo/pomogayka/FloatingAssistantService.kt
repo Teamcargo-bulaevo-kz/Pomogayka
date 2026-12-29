@@ -93,6 +93,7 @@ class FloatingAssistantService : Service() {
                     }
                 }
             } else if (screenOn && screenUnlocked) {
+                brain?.att?.video(watchTogether || videoPlays(), android.os.SystemClock.uptimeMillis())
                 activeSeconds++
                 val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
                 if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
@@ -146,7 +147,6 @@ class FloatingAssistantService : Service() {
             registerReceiver(screenReceiver, filter)
         }
         receiverRegistered = true
-        showBubble()
         handler.post(timerTask)
         handler.postDelayed(blinkTask, 3000L)
     }
@@ -157,11 +157,67 @@ class FloatingAssistantService : Service() {
         const val CLIMB = "com.teamcargo.pomogayka.CLIMB"
         const val GAG = "com.teamcargo.pomogayka.GAG"
         const val BALL_OFF = "com.teamcargo.pomogayka.BALL_OFF"
+        /** Клубок: нет — дать, есть — убрать. */
+        const val BALL_SWITCH = "com.teamcargo.pomogayka.BALL_SWITCH"
+        /** В корзинку: уснёт и через 15 секунд пропадёт. */
+        const val BASKET = "com.teamcargo.pomogayka.BASKET"
+        /** Позвать: появится корзинка, он проснётся и вылезет. */
+        const val CALL = "com.teamcargo.pomogayka.CALL"
+        /** Смотреть кино вместе: включить или выключить. */
+        const val WATCH = "com.teamcargo.pomogayka.WATCH"
+        private const val SLEEPING = 2
+    }
+
+    private val prefs get() = getSharedPreferences("pet_prefs", MODE_PRIVATE)
+    /** Убран в корзинку: сам не возвращается, пока не позовут. */
+    private var putAway: Boolean
+        get() = prefs.getBoolean("pet_away", false)
+        set(v) { prefs.edit().putBoolean("pet_away", v).putBoolean("pet_on", !v).apply() }
+
+    private var watchTogether = false
+
+    /** Играет видео? Музыкальный плеер не считается, если экран не повёрнут набок. */
+    private fun videoPlays(): Boolean = try {
+        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val wide = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
+        am.isMusicActive && (wide || Build.VERSION.SDK_INT < 26 || am.activePlaybackConfigurations.any {
+            it.audioAttributes.usage.let { u -> u == android.media.AudioAttributes.USAGE_MEDIA || u == android.media.AudioAttributes.USAGE_UNKNOWN } &&
+                it.audioAttributes.contentType != android.media.AudioAttributes.CONTENT_TYPE_MUSIC })
+    } catch (_: Exception) { false }
+
+    /** Пропал вместе с корзинкой: всё выключаем, в шторке остаётся только кнопка «Позвать». */
+    private fun goAway() {
+        putAway = true
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("pomogayka_call", "Позвать Помогайку", NotificationManager.IMPORTANCE_LOW))
+        val call = Intent(this, FloatingAssistantService::class.java).setAction(CALL)
+        val f = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 21, call, f) else PendingIntent.getService(this, 21, call, f)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka_call") else Notification.Builder(this)
+        val who = when (prefs.getString("pet", "fox")) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
+        nm.notify(SLEEPING, b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("$who спит в корзинке 💤").setContentText("Нажми, чтобы позвать").setContentIntent(pi)
+            .setOngoing(true).setShowWhen(false).addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Позвать", pi).build()).build())
+        @Suppress("DEPRECATION") stopForeground(true)
+        stopSelf()
     }
 
     /** Команды с кнопок приложения и из уведомления. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        if (bubble == null) {
+            // его нет на экране: любая кнопка зовёт обратно, а сам (после перезапуска системой) он не возвращается, если убран
+            val wake = action == CALL || (putAway && action != null && action != BASKET)
+            if (putAway && !wake) { goAway(); return START_NOT_STICKY }
+            if (wake) putAway = false
+            getSystemService(NotificationManager::class.java).cancel(SLEEPING)
+            showBubble(fromBasket = wake)
+            if (wake) return START_STICKY
+        }
+        when (action) {
+            CALL -> brain?.call()
+            BASKET -> brain?.toBasket()
+            BALL_SWITCH -> if (brain?.ball != null) brain?.takeBall() else brain?.giveBall()
+            WATCH -> { watchTogether = !watchTogether; brain?.att?.video(watchTogether, android.os.SystemClock.uptimeMillis()) }
             PET -> brain?.petFromButton()
             BALL -> brain?.giveBall()
             BALL_OFF -> brain?.takeBall()
@@ -173,6 +229,7 @@ class FloatingAssistantService : Service() {
 
     /** Приложение смахнули из недавних: питомец остаётся, а если телефон всё же закроет — вернётся через пару секунд. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (putAway) { super.onTaskRemoved(rootIntent); return }
         val i = Intent(this, FloatingAssistantService::class.java)
         val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 20, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         else PendingIntent.getService(this, 20, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -191,10 +248,12 @@ class FloatingAssistantService : Service() {
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka") else Notification.Builder(this)
         startForeground(1, builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
-            .addAction(command(11, "Погладить", PET)).addAction(command(12, "Дать клубок", BALL)).addAction(command(13, "Убрать клубок", BALL_OFF)).build())
+            .addAction(command(13, "В корзинку", BASKET)).addAction(command(11, "Погладить", PET)).addAction(command(12, "Клубок", BALL_SWITCH)).build())
     }
 
-    private fun showBubble() {
+    private var basket: BasketWindow? = null
+
+    private fun showBubble(fromBasket: Boolean = false) {
         if (bubble != null) return
         val pet = getSharedPreferences("pet_prefs", MODE_PRIVATE).getString("pet", "fox") ?: "fox"
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
@@ -204,6 +263,7 @@ class FloatingAssistantService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = 24
             y = 260
+            title = "pomogayka-pet"
         }
         bubble = PetAvatarView(this, pet).apply {
             setOnTouchListener { view, event ->
@@ -249,8 +309,10 @@ class FloatingAssistantService : Service() {
         }
         // тёмная тема телефона не должна перекрашивать лисёнка
         if (android.os.Build.VERSION.SDK_INT >= 29) bubble?.isForceDarkAllowed = false
-        windowManager.addView(bubble, params)
         val view = bubble!!
+        // корзинка создаётся раньше: её окошко всегда под питомцем
+        if (view.cartoon) basket = BasketWindow(this, windowManager, petW, petH)
+        windowManager.addView(view, params)
         if (view.selfAnimated) {
             // лисёнок живёт сам: передвижение, игры, сон и реакции решает FoxBrain
             brain = FoxBrain(this, view, petW, petH, params.x, params.y,
@@ -260,9 +322,11 @@ class FloatingAssistantService : Service() {
                 },
                 say = { text -> showMessage(text, 3000L) },
                 makeBall = { cx, cy -> YarnBall(this, windowManager, cx, cy) { brain?.ball = null } },
-                pet = pet
-            ).also { it.start() }
+                pet = pet, basket = basket, onNest = { inside -> putAway = inside }, onAway = { handler.post { goAway() } }
+            ).also { it.start(fromBasket) }
             registerVolume()
+            ScreenLinesService.onKey = { brain?.att?.key(android.os.SystemClock.uptimeMillis()) }
+            ScreenLinesService.onScroll = { brain?.att?.scroll(android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onClick = { cx, cy -> brain?.onScreenTouch(cx, cy) }
             return
         }
@@ -446,7 +510,8 @@ class FloatingAssistantService : Service() {
 
     override fun onDestroy() {
         if (volumeRegistered) try { unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
-        ScreenLinesService.onClick = null
+        ScreenLinesService.onClick = null; ScreenLinesService.onKey = null; ScreenLinesService.onScroll = null
+        basket?.remove(); basket = null
         brain?.ball?.remove()
         handler.removeCallbacks(timerTask)
         handler.removeCallbacks(blinkTask)

@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ app, climb, play, alone, gags, alive ]
+        part: [ app, climb, play, alone, gags, alive, basket, owner ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

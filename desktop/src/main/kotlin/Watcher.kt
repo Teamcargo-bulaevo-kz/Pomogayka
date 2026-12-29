@@ -1,0 +1,71 @@
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.Structure
+import com.sun.jna.ptr.IntByReference
+import com.teamcargo.pomogayka.rig.Attention
+import java.awt.MouseInfo
+import java.awt.Point
+
+/**
+ * Чем занят хозяин: печатает, крутит колесо, смотрит видео.
+ * Система спрашивается только «когда был последний ввод» и «не держит ли кто-то экран включённым»:
+ * какие именно клавиши нажаты и что на экране, программа не знает и узнать этим способом не может.
+ */
+class Watcher(private val att: Attention) {
+    private interface User32 : Library { fun GetLastInputInfo(p: LastInput): Boolean; fun GetAsyncKeyState(key: Int): Short }
+    private interface Power : Library { fun CallNtPowerInformation(level: Int, i: Pointer?, il: Int, o: IntByReference, ol: Int): Int }
+    private interface Graphics : Library { fun CGEventSourceCounterForEventType(state: Int, type: Int): Int }
+    @Structure.FieldOrder("cbSize", "dwTime")
+    class LastInput : Structure() { @JvmField var cbSize = 8; @JvmField var dwTime = 0 }
+
+    private val os = System.getProperty("os.name").lowercase()
+    private val user = if ("windows" in os) load { Native.load("user32", User32::class.java) } else null
+    private val power = if ("windows" in os) load { Native.load("powrprof", Power::class.java) } else null
+    private val mac = if ("mac" in os) load { Native.load("ApplicationServices", Graphics::class.java) } else null
+    private fun <T> load(f: () -> T): T? = try { f() } catch (_: Throwable) { null }
+    /** Умеет ли замечать печать и прокрутку на этой системе. */
+    val works get() = user != null || mac != null
+
+    private val info = LastInput()
+    private var tick = 0; private var mouse = Point(); private var movedAt = 0L; private var clickAt = 0L
+    private val bursts = ArrayDeque<Long>()
+    private var keys = 0; private var wheel = 0; private var first = true
+    private var askedAt = 0L; @Volatile private var busy = false; @Volatile var video = false; private set
+
+    fun poll(now: Long) {
+        try { input(now) } catch (_: Throwable) {}
+        if (now - askedAt > 2_000 && !busy) { askedAt = now; busy = true
+            Thread { try { video = playing() } catch (_: Throwable) {} finally { busy = false } }.apply { isDaemon = true; start() } }
+        att.video(video, now)
+    }
+
+    private fun input(now: Long) {
+        val m = MouseInfo.getPointerInfo()?.location ?: mouse
+        if (m != mouse) { mouse = m; movedAt = now }
+        user?.let { u ->
+            if (((1..6).any { it != 3 && u.GetAsyncKeyState(it) < 0 })) clickAt = now          // кнопки мыши — не печать
+            if (!u.GetLastInputInfo(info) || info.dwTime == tick) return
+            val fresh = tick != 0; tick = info.dwTime
+            if (!fresh || now - movedAt < 90 || now - clickAt < 150) return
+            // колесо сыплет событиями пачкой, пальцы по клавишам — реже; сразу после движения мыши — скорее колесо
+            bursts.addLast(now); while (bursts.isNotEmpty() && now - bursts.first() > 200) bursts.removeFirst()
+            if (bursts.size >= 4 || now - movedAt < 1_200) att.scroll(now) else att.key(now)
+        }
+        mac?.let { g ->
+            val k = g.CGEventSourceCounterForEventType(0, 10); val w = g.CGEventSourceCounterForEventType(0, 22)
+            if (!first) { if (k != keys) att.key(now); if (w != wheel) att.scroll(now) }
+            keys = k; wheel = w; first = false
+        }
+    }
+
+    /** Кто-то просит не гасить экран — так делают браузеры и плееры, пока идёт видео. */
+    private fun playing(): Boolean {
+        power?.let { p -> val r = IntByReference(); return p.CallNtPowerInformation(16, null, 0, r, 4) == 0 && r.value and 2 != 0 }
+        if (mac != null) {
+            val p = ProcessBuilder("pmset", "-g", "assertions").redirectErrorStream(true).start()
+            return p.inputStream.bufferedReader().readText().lines().any { it.trim().startsWith("PreventUserIdleDisplaySleep") && it.trim().endsWith("1") }
+        }
+        return false
+    }
+}

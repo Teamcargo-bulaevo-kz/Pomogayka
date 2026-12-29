@@ -12,14 +12,18 @@ import kotlin.math.sqrt
 /** Мультяшные приколы: какие бывают и сколько секунд идут. */
 object Gags {
     /** То, что можно попросить у [Climber] (кнопка «Прикол»). */
-    val ALL = listOf("popeyes", "coyote", "splat", "sketch", "hole")
-    val LEN = mapOf("popeyes" to 2.5f, "pancake" to 1.9f, "splatL" to 3.3f, "splatR" to 3.3f, "sketch" to 4.4f, "hole" to 8.1f, "pop" to 0.35f)
+    val ALL = listOf("coyote", "splat", "sketch", "hole")
+    /** Повадки: у каждого зверька свои. */
+    val HABITS = mapOf("fox" to listOf("pounce", "sneak"), "cat" to listOf("knead", "dot"), "dog" to listOf("dig", "bark"))
+    val LEN = mapOf("pancake" to 1.9f, "splatL" to 3.3f, "splatR" to 3.3f, "sketch" to 4.4f, "hole" to 8.1f,
+        "knead" to 5.6f, "dig" to 5.4f, "bark" to 2.7f, "dot" to 9f, "dotnose" to 3.2f, "pop" to 0.35f)
 
-    private val bag = ArrayList<String>()
-    /** Случайный прикол, но подряд не повторяется, пока не покажет все. */
-    fun next(): String {
-        if (bag.isEmpty()) bag += ALL.shuffled()
-        return bag.removeAt(0)
+    private val bag = ArrayList<String>(); private var whose = ""; private var last = ""
+    /** Случайный прикол или повадка зверька; не повторяется, пока не покажет все. */
+    fun next(pet: String): String {
+        if (pet != whose) { bag.clear(); whose = pet }
+        if (bag.isEmpty()) { bag += (ALL + HABITS.getValue(pet)).shuffled(); if (bag[0] == last) bag += bag.removeAt(0) }
+        last = bag.removeAt(0); return last
     }
 }
 
@@ -44,23 +48,26 @@ internal class Gag {
     var shadow = 1f; private set
     var stars = 0f; private set
     var swirl = false; private set
-    /** Глаза на пружинках: 0 — на месте, 1 — вылетели. */
-    val pop get() = if (name == "popeyes") max(0f, eyes.value) else 0f
+    /** Поза и движение; NaN — как решил хозяин. */
+    var sit = Float.NaN; private set
+    var bow = 0f; private set
+    var pace = 0f; private set
+    var purr = 0f; private set
+    private var dir = 1f
     /** Движение, которое ригу надо начать сейчас. */
     var fire: String? = null
 
-    private val eyes = Spring(0f, 260f, 0.16f)
     private val tall = Spring(1f, 700f, 0.5f)      // высота: 1 — обычная, 0.27 — блин
     private var kx = 1f; private var px = 200f
 
     fun start(n: String) {
-        name = n; t = 0f; eyes.value = 0f; eyes.velocity = 0f; eyes.target = 0f
+        name = n; t = 0f; dir = if (kotlin.random.Random.nextBoolean()) 1f else -1f
         tall.value = 1f; tall.velocity = 0f; tall.target = 1f; kx = 1f; px = 200f
         reset()
     }
     /** Отвлекли посреди прикола — сразу собирается обратно. */
     fun stop() { if (busy) { start("pop"); fire = null } }
-    private fun reset() { heading = Float.NaN; face = null; yaw = 0f; pitch = 0f; ear = 0f; mouth = 0f; lift = 0f; shadow = 1f; stars = 0f; swirl = false }
+    private fun reset() { heading = Float.NaN; face = null; yaw = 0f; pitch = 0f; ear = 0f; mouth = 0f; lift = 0f; shadow = 1f; stars = 0f; swirl = false; sit = Float.NaN; bow = 0f; pace = 0f; purr = 0f }
 
     private fun s(v: Float): Float { val k = v.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
     private fun s(a: Float, b: Float) = s((t - a) / (b - a))
@@ -73,24 +80,34 @@ internal class Gag {
         fun at(m: Float) = was < m && t >= m
         reset()
         when (name) {
-            "popeyes" -> {   // увидел что-то невероятное
-                face = if (t < 1.9f) "surprised" else "happy"
-                if (at(0.05f)) fire = "startle"
-                if (at(1.95f)) fire = "shake"
-                eyes.stiffness = if (t < 1.75f) 260f else 700f; eyes.damping = if (t < 1.75f) 0.16f else 0.7f
-                eyes.target = if (t in 0.12f..1.75f) 1f else 0f
-                eyes.update(dt)
-                lift = 34f * max(0f, sin(PI.toFloat() * ((t - 0.1f) / 0.42f).coerceIn(0f, 1f)))
-                mouth = 1.5f * s(0.1f, 0.2f) * (1f - s(1.7f, 1.95f)); ear = -18f * (1f - s(1.7f, 2f))
+            "knead" -> {   // котик месит лапками подушку и мурчит
+                heading = 90f - dir * 24f; sit = 1f; purr = s(0.3f, 0.7f) * (1f - s(4.9f, 5.3f)); face = "content"
+                if (t in 0.5f..4.9f && ((t / 0.36f).toInt() != (was / 0.36f).toInt())) fire = if ((t / 0.36f).toInt() % 2 == 0) "stepL" else "stepR"
+            }
+            "dig" -> {   // собачка роет ямку и достаёт косточку
+                val digging = s(0.45f, 0.7f) * (1f - s(2.7f, 2.95f))
+                heading = if (t < 2.9f) 90f - dir * 66f else 90f - dir * 32f; sit = if (t < 2.9f) 0f else 1f
+                bow = 0.9f * digging; pace = 330f * digging; face = if (t < 0.45f) "curious" else "excited"; pitch = 10f * digging
+                if (at(0.05f)) fire = "sniff"; if (at(3.3f)) fire = "hearts"
+            }
+            "bark" -> {
+                heading = 90f - dir * 44f; sit = 0f; face = if (t < 2f) "excited" else "happy"
+                for (b in floatArrayOf(0.35f, 0.85f, 1.6f)) { if (at(b)) fire = "woof"; val k = s(b - 0.06f, b + 0.03f) * (1f - s(b + 0.13f, b + 0.3f)); mouth += 1.35f * k; pitch -= 15f * k; lift += 15f * k; ear += 14f * k }
+            }
+            "dot" -> { face = "excited" }      // бегает за светлым пятнышком: бег ведёт Climber
+            "dotnose" -> {   // поймал! …а где же оно?
+                heading = 90f; sit = 1f; face = if (t < 2.5f) "curious" else "surprised"
+                yaw = 30f * sin(s(0.7f, 2.3f) * 2f * PI.toFloat()); pitch = 12f * s(0.1f, 0.4f) * (1f - s(2.4f, 2.6f))
+                if (at(0.75f)) fire = "quest"; if (at(2.55f)) fire = "bat"
             }
             "pancake" -> {
-                heading = 90f; swirl = t < 0.95f; stars = 1f - s(1.5f, 1.9f); face = if (t < 1.3f) "surprised" else "happy"
+                heading = 90f; sit = 1f; swirl = t < 0.95f; stars = 1f - s(1.5f, 1.9f); face = if (t < 1.3f) "surprised" else "happy"
                 flat(dt, 0f, 0.95f)
                 if (at(1.35f)) fire = "shake"
             }
             "splatL", "splatR" -> {   // влетел в край экрана, прилип, сполз и шлёпнулся блином
                 val d = if (name == "splatR") 1f else -1f
-                heading = 90f; swirl = t < 2.35f; stars = s(0.1f, 0.3f) * (1f - s(2.9f, 3.3f)); face = if (t < 2.6f) "surprised" else "happy"
+                heading = 90f; sit = 1f; swirl = t < 2.35f; stars = s(0.1f, 0.3f) * (1f - s(2.9f, 3.3f)); face = if (t < 2.6f) "surprised" else "happy"
                 if (t < 1.25f) {
                     tall.target = 1.16f; tall.stiffness = 500f; tall.damping = 0.35f; tall.update(dt)
                     kx = lerp(1f, 0.42f, s(0f, 0.07f)) + 0.05f * sin(t * 26f) * exp(-t * 4f); px = 200f + d * 100f; shadow = 0f
@@ -101,12 +118,12 @@ internal class Gag {
                 if (at(2.7f)) fire = "shake"
             }
             "sketch" -> {
-                heading = 90f; face = if (t < 1.3f || t in 2.9f..3.7f) "curious" else "happy"
+                heading = 90f; sit = 1f; face = if (t < 1.3f || t in 2.9f..3.7f) "curious" else "happy"
                 if (at(1.3f)) fire = "wave"
                 pitch = if (t < 1.2f) lerp(-14f, 16f, s(0.2f, 1.2f)) else if (t > 2.9f) lerp(16f, -8f, s(2.9f, 3.9f)) else 0f
             }
             "hole" -> {
-                heading = if (t < 3.4f) 270f else 90f
+                heading = if (t < 3.4f) 270f else 90f; sit = 1f
                 face = if (t < 6.1f) "curious" else "happy"
                 shadow = if (t < 2.2f) 1f else s(7.0f, 7.3f)
                 yaw = if (t < 2f) 14f * sin(t * 5f) else -36f * s(4.75f, 4.95f) * (1f - s(5.35f, 5.6f)) + 36f * s(5.4f, 5.65f) * (1f - s(6.05f, 6.25f))
@@ -137,8 +154,42 @@ internal class Gag {
         when (name) {
             "sketch" -> drawSketch(c, fur, paint)
             "hole" -> drawHole(c, paint)
-            "popeyes" -> paint(c)
+            "knead" -> {
+                val k = s(0f, 0.3f) * (1f - s(5.3f, 5.6f)); val q = sin(t * 17.4f)
+                if (k > 0.03f) { val x = 200f + dir * 14f; val pl = { g: Float -> listOf(ell(x - 34f, 391f + q * 1.6f, (52f + g) * k, (15f - q * 2f + g) * k), ell(x + 34f, 391f - q * 1.6f, (52f + g) * k, (15f + q * 2f + g) * k), ell(x, 392f, (66f + g) * k, (16f + g) * k)) }
+                    c.fillShapes(pl(3f), 0f, 0f, 0f, 0f, 0, 0xFF7A4B8C.toInt()); c.fillShapes(pl(0f), x - 20f, 380f, 110f, 0.05f, 0xFFE3C2F5.toInt(), 0xFFB98AD6.toInt()) }
+                paint(c)
+            }
+            "dig" -> drawDig(c, paint)
+            "bark" -> paint(c)
+            "dot" -> { paint(c); val a = headDir; spot(c, 200f + a * (128f + 14f * sin(t * 9f)), 388f, s(0f, 0.2f)) }
+            "dotnose" -> { paint(c); spot(c, noseX, noseY, 1f - s(2.4f, 2.5f)) }
             else -> { stage.set(c, px, 392f, kx, tall.value, 0f, 0f); paint(stage) }
+        }
+    }
+
+    /** Куда бежит (−1..1 по горизонтали) и где носик — подсказывает риг. */
+    var headDir = 1f; var noseX = 200f; var noseY = 240f
+
+    /** Светлое пятнышко: солнечный зайчик. */
+    private fun spot(c: RigCanvas, x: Float, y: Float, k: Float) {
+        if (k < 0.03f) return
+        val r = (13f + 1.5f * sin(t * 21f)) * k
+        c.fillShapes(listOf(ell(x, y, r * 2f, r * 1.7f)), x, y, r * 2f, 0.15f, 0x90FF5A4D.toInt(), 0x00FF5A4D); c.fillPolygon(ell(x, y, r * 0.55f, r * 0.45f), 0xFFFF3B30.toInt()); c.fillPolygon(ell(x, y, r * 0.24f, r * 0.2f), 0xFFFFFFFF.toInt())
+    }
+
+    private fun drawDig(c: RigCanvas, paint: (RigCanvas) -> Unit) {
+        val hx = 200f + dir * 92f; val k = s(0.6f, 1.6f) * (1f - s(5f, 5.35f))
+        if (k > 0.03f) { c.fillPolygon(ell(hx, 395f, 40f * k, 12f * k), 0xFF8A5A33.toInt()); c.fillPolygon(ell(hx, 396f, 31f * k, 8f * k), 0xFF3E2614.toInt()) }
+        paint(c)
+        if (t > 0.6f) for (i in 0 until 16) {   // земля летит из-под лап назад
+            val born = 0.6f + i * 0.137f; val age = ((t - born) % 2.2f); if (t < born || t - age > 2.75f || age > 0.62f) continue
+            val u = age / 0.62f; val h = 60f + 75f * abs(sin(i * 2.7f)); val x = hx - dir * (20f + (120f + 60f * sin(i * 1.9f)) * u); val y = 390f - 4f * h * u * (1f - u); val r = 4f + 3.2f * abs(sin(i * 5.1f))
+            c.fillPolygon(ell(x, y, r + 1.4f, n = 12), 0xFF5A371C.toInt()); c.fillPolygon(ell(x, y, r, n = 12), if (i % 3 == 0) 0xFFB07A48.toInt() else 0xFF8F5E35.toInt())
+        }
+        if (t > 2.75f) {   // косточка вылетает из ямки и ложится рядом
+            val u = ((t - 2.75f) / 0.55f).coerceIn(0f, 1f); val g = 1f - s(5f, 5.35f)
+            if (g > 0.05f) Toys.bone(stage.set(c, hx, 392f, g, g, 0f, 0f), hx - dir * 26f * u, 386f - 4f * 88f * u * (1f - u), dir * (6.6f * (1f - u) - 0.2f))
         }
     }
 
@@ -172,8 +223,6 @@ internal class Gag {
             c.fillPolygon(quad(-1f, 0.8f, 18f, 7.3f), fur); c.fillPolygon(quad(18f, 7.3f, 28f, 6f), 0xFFB8C0CC.toInt()); c.fillPolygon(quad(28f, 6f, 80f, 4f), 0xFF5B8DEF.toInt())
         }
     }
-
-    private fun ell(x: Float, y: Float, rx: Float, ry: Float = rx, n: Int = 40) = FloatArray(n * 2) { val a = (it / 2) * 2f * PI.toFloat() / n; if (it % 2 == 0) x + cos(a) * rx else y + sin(a) * ry }
 
     private fun drawHole(c: RigCanvas, paint: (RigCanvas) -> Unit) {
         val open = if (t < 1.7f) 0f else if (t < 7.4f) 1f else 1f - s(7.4f, 7.7f)
@@ -250,22 +299,6 @@ internal class Gag {
             c.strokePolyline(ell(x - bx * 24f - dy * q * 7f, y - by * 24f + dx * q * 7f, 9f, 9f, 18).let { it + floatArrayOf(it[0], it[1]) }, 5f + g * 2f, if (pass == 0) 0xFF39404F.toInt() else 0xFFFF6B5E.toInt())
         }
         c.fillPolygon(ell(x, y, 3f, 3f, 10), 0xFF39404F.toInt())
-    }
-
-    /** Всё нарисованное сжимается и сдвигается целиком. */
-    private class Stage : RigCanvas {
-        lateinit var out: RigCanvas
-        private var ax = 1f; private var bx = 0f; private var ay = 1f; private var by = 0f; private var w = 1f
-        fun set(o: RigCanvas, px: Float, py: Float, kx: Float, ky: Float, tx: Float, ty: Float) { out = o; ax = kx; bx = px - px * kx + tx; ay = ky; by = py - py * ky + ty; w = sqrt(abs(kx * ky)).coerceIn(0.4f, 1.3f) }
-        private fun map(p: FloatArray) = FloatArray(p.size) { if (it % 2 == 0) p[it] * ax + bx else p[it] * ay + by }
-        override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {}
-        override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {}
-        override fun pushClip(poly: FloatArray) = out.pushClip(map(poly))
-        override fun popClip() = out.popClip()
-        override fun fillPolygon(poly: FloatArray, argb: Int) = out.fillPolygon(map(poly), argb)
-        override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) = out.strokePolyline(map(pts), width * w, argb)
-        override fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) =
-            out.fillShapes(polys.map { map(it) }, cx * ax + bx, cy * ay + by, r * max(ax, ay), hold, inner, outer)
     }
 
     /** Карандашный набросок: бумага вместо меха, дрожащие графитовые линии и штриховка. */

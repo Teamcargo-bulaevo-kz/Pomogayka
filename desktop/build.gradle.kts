@@ -4,6 +4,8 @@ plugins {
     application
 }
 repositories { mavenCentral() }
+// спросить у системы, когда был последний ввод (сами клавиши программа не видит)
+dependencies { implementation("net.java.dev.jna:jna:5.14.0") }
 sourceSets["main"].kotlin.srcDirs("src/main/kotlin", "../app/src/main/java/com/teamcargo/pomogayka/rig")
 application {
     mainClass.set("DesktopKt")

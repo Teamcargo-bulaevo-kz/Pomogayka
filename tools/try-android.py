@@ -22,15 +22,17 @@ def tap_text(t, scrolls=4):
         except Exception as e: say('dump:', e)
         sh('input swipe 900 1700 900 900 300'); time.sleep(1)
     return False
-def frames():
-    """Рамки окон-накладок приложения: питомец, клубок…"""
-    out = []; d = sh('dumpsys window windows')
-    for w in re.split(r'\n  Window #\d+ ', d):
-        if PKG in w.split('\n')[0] and 'APPLICATION_OVERLAY' in w:
-            m = re.search(r'\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', w)
-            if m: out.append(tuple(map(int, m.groups())))
+def windows():
+    """Видимые окна-накладки приложения: {имя: рамка}. Питомец, корзинка, остальное — клубок."""
+    out = []
+    for w in re.split(r'\n  Window #\d+ ', sh('dumpsys window windows')):
+        h = w.split('\n')[0]; n = next((k for k in ('pomogayka-pet', 'pomogayka-basket') if k in h), 'other' if PKG in h and 'APPLICATION_OVERLAY' in w else None)
+        m = re.search(r'\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', w)
+        if n and m and 'mHasSurface=true' in w: out.append((n, tuple(map(int, m.groups()))))
     return out
-def pet(): f = frames(); return max(f, key=lambda r: (r[2]-r[0])*(r[3]-r[1])) if f else None
+def frames(): return [f for _, f in windows()]
+def pet(): return dict(windows()).get('pomogayka-pet')
+def box(): return dict(windows()).get('pomogayka-basket')
 def cmd(a): sh(f'am start-foreground-service -n {SVC} -a {PKG}.{a}')
 def pid(): return sh(f'pidof {PKG}')
 def rec(n, sec): return subprocess.Popen(['adb', 'shell', f'screenrecord --time-limit {sec} --size 540x1140 --bit-rate 3000000 /sdcard/{n}.mp4'])
@@ -42,7 +44,7 @@ sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
 def part_app():
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('01_app')
-    check('кнопка «Показать» нажимается', tap_text('Показать')); time.sleep(3); shot('02_shown')
+    check('кнопка «Позвать» нажимается', tap_text('Позвать')); time.sleep(3); shot('02_shown')
     check('питомец на экране', pet() is not None, pet())
     for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
         check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
@@ -82,19 +84,73 @@ def part_play():
     p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; ev = f'input motionevent DOWN {cx} {cy}; ' + ''.join(f'input motionevent MOVE {cx + d} {cy}; ' for d in (40, -40) * 4)
     sh(f'input motionevent DOWN {cx} {cy}'); p = pet(); sh(ev.split('; ', 1)[1]); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
     check('понял, что гладят', 'жест: гладят' in journal()); check('гладят — стоит на месте', abs(g[0]-p[0]) + abs(g[1]-p[1]) < 30, f'{p} → {g}'); time.sleep(1)
-    cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > 1, frames()); time.sleep(8); shot('23_ball')
+    cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', 'other' in dict(windows()), windows()); time.sleep(8); shot('23_ball')
     cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
     pull(r, 'play')
 
 def part_gags():
     show('input keyevent KEYCODE_HOME'); r = rec('gags', 75); time.sleep(1); seen = []
-    for i in range(5):
+    for i in range(6):
         cmd('GAG'); time.sleep(1.2); n = re.findall(r'прикол: (\w+)', journal()); seen = n
         for k in range(4): shot(f'50_{len(n)}_{n[-1] if n else "none"}_{k}'); time.sleep(1.1)
         time.sleep(5)
-    check('показал все пять приколов', len(set(seen)) == 5, seen); check('питомец на месте', pet() is not None, pet()); pull(r, 'gags')
+    check('показал все приколы и повадки', len(set(seen)) == 6, seen); check('питомец на месте', pet() is not None, pet()); pull(r, 'gags')
     # взяли на руки посреди прикола — не застревает
     cmd('GAG'); time.sleep(1.5); p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; sh(f'input swipe {cx} {cy} {cx} {cy} 900'); time.sleep(2); a = pet(); time.sleep(12); check('после захвата живёт дальше', pet() is not None and pid() != '', f'{a} → {pet()}')
+
+def press(x, y): return ((x[0] + x[2]) // 2, (x[1] + x[3]) // 2 + (x[3] - x[1]) // 8) if y is None else (x, y)
+def finger(kind, x, y): sh(f'input motionevent {kind} {int(x)} {int(y)}')
+def carry(to, wait=.8):
+    """Взять питомца пальцем, поднять в середину экрана, отнести в точку to() и отпустить."""
+    for _ in range(20):
+        p = pet(); time.sleep(.4)
+        if p and p == pet(): break
+    x, y = press(p, None); finger('DOWN', x, y); time.sleep(.8)
+    for k in range(1, 5): finger('MOVE', x + (540 - x) * k / 4, y + (1000 - y) * k / 4)
+    time.sleep(.8); shot('60_carry'); say('  корзинка:', box(), 'питомец:', pet()); b = to()
+    if b:
+        for k in range(1, 5): finger('MOVE', 540 + (b[0] - 540) * k / 4, 1000 + (b[1] - 1000) * k / 4)
+    time.sleep(wait); shot('61_over'); finger('UP', *(b or (540, 1000)))
+def center(r): return press(r, None) if r else None
+
+def part_basket():
+    show('input keyevent KEYCODE_HOME'); r = rec('basket', 75); time.sleep(1)
+    carry(lambda: center(box())); t = time.time()
+    check('понял: в корзинку', 'в корзинку' in journal())
+    time.sleep(2.5); shot('62_in'); time.sleep(5); shot('63_sleeps'); check('10 секунд ещё спит в корзинке', pet() is not None, f'{time.time()-t:.0f} с')
+    # вытащили спящего: просыпается и остаётся
+    carry(lambda: None, .3); time.sleep(3); check('вытащили из корзинки — не пропал', pet() is not None and 'убран' not in journal()); check('корзинка спряталась', box() is None, box())
+    time.sleep(3); carry(lambda: center(box())); t = time.time(); time.sleep(10); check('второй раз: спит', pet() is not None)
+    while time.time() - t < 30 and pet(): time.sleep(.5)
+    check('пропал вместе с корзинкой', not frames(), f'через {time.time()-t:.0f} с'); pull(r, 'basket')
+    time.sleep(1); n = sh('dumpsys notification --noredact | grep -A25 "pkg=' + PKG + '" | grep -iE "android.title|actions|Позвать" | head -6'); check('в шторке кнопка «Позвать»', 'Позвать' in n, n)
+    check('ничего не работает в фоне', 'ServiceRecord' not in sh(f'dumpsys activity services {PKG} | grep FloatingAssistant'))
+    sh(f'am kill {PKG}; kill -9 {pid() or 0}'); time.sleep(8); check('убранный сам не возвращается', pet() is None)
+    r = rec('call', 20); time.sleep(1); sh('cmd statusbar expand-notifications'); time.sleep(2); shot('64_shade')
+    check('нажали «Позвать» в шторке', tap_text('Позвать', 0) or tap_text('спит в корзинке', 0)); time.sleep(1.5); sh('cmd statusbar collapse'); shot('65_wakes'); time.sleep(3); shot('66_yawns'); time.sleep(5); shot('67_out')
+    check('проснулся и вылез', pet() is not None and 'вылезает из корзинки' in journal(), pet()); time.sleep(2); check('корзинка пропала', box() is None, box()); pull(r, 'call')
+
+def part_owner():
+    sh(f'settings put secure enabled_accessibility_services {PKG}/.ScreenLinesService; settings put secure accessibility_enabled 1')
+    sh(f'am start-foreground-service -n {SVC}'); time.sleep(3); H = 2280
+    def busy(what, act, name, tries=9):
+        for _ in range(tries):
+            act(); time.sleep(.25)
+            if f'вместе с хозяином — {what}' in journal(): break
+        ok = f'вместе с хозяином — {what}' in journal(); check(name, ok)
+        for _ in range(8): act(); time.sleep(.25)
+        shot('70_' + what); say('  место:', pet()); return ok
+    r = rec('owner', 100)
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(9); n = [0]
+    def swipe(): n[0] += 1; sh('input swipe 540 1500 540 900 250' if n[0] % 4 < 2 else 'input swipe 540 900 540 1500 250')
+    busy('scroll', swipe, 'листают — садится в уголок и следит'); p = pet(); check('сидит у нижнего угла', bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020), p)
+    time.sleep(14); sh('am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact'); time.sleep(5); shot('71_contact')
+    for t in ('Cancel', 'CANCEL', 'Skip'): tap_text(t, 0)
+    sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'EditText[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml')); say('  поле:', bool(m))
+    if m: a = list(map(int, m.groups())); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}')
+    time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — печатает вместе', 14)
+    sh('input keyevent KEYCODE_BACK; input keyevent KEYCODE_HOME'); time.sleep(8); cmd('WATCH'); time.sleep(9); shot('72_video'); check('кино — смотрит', 'вместе с хозяином — video' in journal()); cmd('WATCH'); time.sleep(4)
+    pull(r, 'owner')
 
 def part_alone():
     show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []
@@ -103,7 +159,7 @@ def part_alone():
     say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
 
 def part_alive():
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('кнопка «Показать»', tap_text('Показать')); time.sleep(2); a = pid()
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('кнопка «Позвать»', tap_text('Позвать')); time.sleep(2); a = pid()
     sh('input keyevent KEYCODE_HOME'); time.sleep(1)
     m = re.search(r'Task\{\w+ #(\d+)[^\n]*pomogayka', sh('dumpsys activity recents')); check('задача найдена', bool(m))
     if m: sh(f'am stack remove {m.group(1)}')

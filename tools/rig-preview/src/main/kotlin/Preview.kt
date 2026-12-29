@@ -352,7 +352,16 @@ fun drawnMain(args: Array<String>) {
         val nap = args.getOrNull(7)?.takeIf { it.startsWith("nap:") }?.substring(4)?.split(",")
         val label = if (nap != null) {   // сон и значки: каждая поза по 12 секунд
             val n = nap[(t / 12f).toInt() % nap.size]
-            if (n.startsWith("!")) { fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (t % 12f < 1f / fps) fox.impulse(n.substring(1)) }
+            if (n.startsWith("+")) {   // корзинка и игрушки
+                val q = t % 12f; val now = q < 1f / fps
+                fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (n != "+basket") fox.boxOn(false); fox.away = 0f; fox.prop = ""; fox.expression = "neutral"
+                when (n) {
+                    "+basket" -> { if (now) { fox.boxOn(true); fox.boxThud() }; fox.basket = 1f; fox.expression = if (q < 2f) "happy" else "neutral"; if (q > 4f) { fox.sleep = 1f; fox.lie = 1f }; if (q > 11f) fox.away = 1f }
+                    "+popcorn" -> { fox.prop = "popcorn"; fox.heading = 328f; if (((q * 0.5f).toInt() != ((q - 1f / fps) * 0.5f).toInt())) fox.impulse("munch") }
+                    "+keys" -> { fox.prop = "keys"; fox.heading = 90f; fox.expression = if (q > 5f) "excited" else "curious"; if (q in 1f..10f && (q * 7f).toInt() != ((q - 1f / fps) * 7f).toInt()) fox.impulse("key") }
+                }
+                if (n != "+popcorn") fox.heading = 90f
+            } else if (n.startsWith("!")) { fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (t % 12f < 1f / fps) fox.impulse(n.substring(1)) }
             else { fox.sit = 1f; fox.lie = 1f; fox.sleep = if (t % 12f < 0.4f) 0f else 1f; fox.napPose = n }
             n } else drawn(fox, t, t - 1f / fps)
         repeat(4) { fox.update(0.25f / fps) }
@@ -418,7 +427,7 @@ fun climbMain(args: Array<String>) {
     println("прогонов 400, закончились сами: $ends, самый долгий: ${longest.toInt()} с, прыжков: $leaps, на стенках: ${walls / 60} с, полосок использовано: ${used.size} из ${bars.size}")
     println("вне экрана: $out0 кадров, мимо полоски: $off кадров, макс. скорость: ${"%.1f".format(maxV)} ширины/с")
     // приколы из любого места экрана: заканчиваются сами, возвращаются туда, где питомец помещается
-    for (gag in com.teamcargo.pomogayka.rig.Gags.ALL) {
+    for (gag in com.teamcargo.pomogayka.rig.Gags.ALL + com.teamcargo.pomogayka.rig.Gags.HABITS.values.flatten()) {
         var bad = 0; var far = 0f; var len = 0f
         for (seed in 0 until 200) {
             val r = kotlin.random.Random(seed)
