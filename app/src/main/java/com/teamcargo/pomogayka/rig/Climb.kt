@@ -1,0 +1,383 @@
+package com.teamcargo.pomogayka.rig
+
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * Полоска на экране: край окна, кнопки, строки списка, разделитель.
+ * Горизонтальная: y = [at], x от [from] до [to]. Вертикальная: x = [at], y от [from] до [to].
+ */
+class Bar(val vertical: Boolean, val at: Float, val from: Float, val to: Float) {
+    val length get() = to - from
+}
+
+/** «Каркас» экрана: из прямоугольников элементов или прямо из картинки — набор полосок, по которым можно лазить. */
+object ScreenFrame {
+    /** Края экрана есть всегда, даже если больше ничего не известно. */
+    fun edges(l: Float, t: Float, r: Float, b: Float) = listOf(Bar(true, l, t, b), Bar(true, r, t, b), Bar(false, b, l, r))
+
+    /** [rects] — по четыре числа (лево, верх, право, низ). Верх прямоугольника — полка, бока — стенки. */
+    fun fromRects(rects: List<FloatArray>, w: Float, h: Float, minLen: Float): List<Bar> {
+        val out = ArrayList<Bar>()
+        for (q in rects) {
+            val l = q[0].coerceIn(0f, w); val r = q[2].coerceIn(0f, w); val t = q[1].coerceIn(0f, h); val b = q[3].coerceIn(0f, h)
+            if (r - l < 1f || b - t < 1f) continue
+            if (q[1] > h * 0.02f && r - l >= minLen) out += Bar(false, t, l, r)
+            if (b - t >= minLen) {
+                if (l > w * 0.03f) out += Bar(true, l, t, b)
+                if (r < w * 0.97f) out += Bar(true, r, t, b)
+            }
+        }
+        return merge(out, minLen * 0.12f)
+    }
+
+    /**
+     * Ищет длинные прямые границы в картинке экрана. [skip] — прямоугольники, которые не смотреть
+     * (сам питомец, клубок): линия сквозь них считается продолжающейся.
+     */
+    fun fromPixels(px: IntArray, w: Int, h: Int, minLen: Int, skip: List<IntArray> = emptyList()): List<Bar> {
+        val out = ArrayList<Bar>()
+        fun diff(a: Int, b: Int) = abs((a shr 16 and 255) - (b shr 16 and 255)) + abs((a shr 8 and 255) - (b shr 8 and 255)) + abs((a and 255) - (b and 255))
+        fun masked(x: Int, y: Int) = skip.any { x >= it[0] && x < it[2] && y >= it[1] && y < it[3] }
+        for (dir in 0..1) {
+            val n = if (dir == 0) h else w; val m = if (dir == 0) w else h
+            for (i in 1 until n) {
+                var start = -1; var gap = 0; var real = 0
+                for (j in 0..m) {
+                    var ok = false; var hid = false
+                    if (j < m) {
+                        val x = if (dir == 0) j else i; val y = if (dir == 0) i else j
+                        val p = y * w + x
+                        ok = diff(px[p], px[if (dir == 0) p - w else p - 1]) > 18
+                        if (!ok && start >= 0) hid = masked(x, y)
+                        else if (ok && skip.isNotEmpty() && masked(x, y)) ok = false
+                    }
+                    if (ok) { if (start < 0) { start = j; real = 0 }; gap = 0; real++ }
+                    else if (hid) { /* за питомцем не видно — линия, скорее всего, продолжается */ }
+                    else if (start >= 0) {
+                        gap++
+                        if (gap > 2 || j == m) {
+                            val end = j - gap + 1
+                            if (end - start >= minLen && real >= minLen * 0.6f) out += Bar(dir == 1, i.toFloat(), start.toFloat(), end.toFloat())
+                            start = -1; gap = 0
+                        }
+                    }
+                }
+            }
+        }
+        return merge(out, max(6f, minLen * 0.08f))
+    }
+
+    /** Почти совпадающие линии сливает в одну; оставляет самые длинные. */
+    fun merge(list: List<Bar>, tol: Float, limit: Int = 90): List<Bar> {
+        val out = ArrayList<Bar>()
+        for (b in list.sortedByDescending { it.length }) {
+            val twin = out.any { it.vertical == b.vertical && abs(it.at - b.at) <= tol && min(it.to, b.to) - max(it.from, b.from) > b.length * 0.6f }
+            if (!twin) { out += b; if (out.size >= limit) break }
+        }
+        return out
+    }
+}
+
+/**
+ * Лазанье по полоскам: ходит по ним, прыгает с одной на другую, карабкается по вертикальным, балансирует,
+ * иногда соскальзывает, усаживается наверху. Считает только движение; рисует и выбирает момент хозяин.
+ *
+ * ([x], [y]) — точка под лапами; [roll] — поворот тела: 0 — стоит, −90 — на стенке справа от себя, 90 — на стенке слева.
+ * [size] — ширина окошка питомца. [stand] — где может стоять точка под лапами, [screen] — весь экран (лево, верх, право, низ).
+ */
+class Climber(
+    var x: Float, var y: Float, private val size: Float, bars: List<Bar>,
+    private val stand: FloatArray, private val screen: FloatArray,
+    private val rnd: Random = Random.Default,
+    /** Место, куда сейчас нельзя (оттуда отодвинули). */
+    private val blocked: (Float, Float) -> Boolean = { _, _ -> false }
+) {
+    private class Move(val kind: String, val x: Float = 0f, val y: Float = 0f, val roll: Float = 0f, val bar: Bar? = null, val sec: Float = 0f, val v: Float = 0f)
+
+    // ---- что показывать ----
+    var roll = 0f; private set
+    /** Скорость, пикселей в секунду (для шага лап), и куда повёрнут: 0 — вправо, 180 — влево, 90 — к зрителю. */
+    var speed = 0f; private set
+    var heading = 0f; private set
+    var crouch = 0f; private set
+    var stretch = 0f; private set
+    var air = false; private set
+    /** walk, stand, sit, lie. */
+    var pose = "stand"; private set
+    var face = "curious"; private set
+    /** Куда смотрит, точка экрана; NaN — сам. */
+    var lookX = Float.NaN; private set
+    var lookY = Float.NaN; private set
+    var done = false; private set
+    private var impulse: String? = null
+    /** Разовое движение для рига (startle, shake…) — забрать один раз. */
+    fun takeImpulse(): String? { val i = impulse; impulse = null; return i }
+    /** Стоит на полоске (для проверок). */
+    val onBar: Bar? get() = bar
+
+    private var bars = bars
+    private var bar: Bar? = null
+    private val queue = ArrayDeque<Move>()
+    private var cur: Move? = null
+    private var t = 0f; private var x0 = 0f; private var y0 = 0f; private var r0 = 0f; private var landed = false
+    private var left = 4 + rnd.nextInt(5)      // сколько ещё затей
+    private val seen = ArrayList<Bar>()
+    private var lost = 0
+    private var wantAt = Float.NaN
+
+    /** Есть ли вообще куда залезть отсюда. */
+    val possible: Boolean get() = bars.any { !it.vertical && spot(it, x) != null } || bars.any { it.vertical && climbable(it) != null }
+
+    private fun clampX(v: Float) = v.coerceIn(stand[0], stand[2])
+    private fun clampY(v: Float) = v.coerceIn(stand[1], stand[3])
+
+    /** Где на горизонтальной полоске можно стоять ближе всего к [nx]; null — нигде. */
+    private fun spot(b: Bar, nx: Float): Float? {
+        if (b.vertical || b.at < stand[1] || b.at > stand[3]) return null
+        val pad = min(size * 0.22f, b.length * 0.3f)
+        val a = max(b.from + pad, stand[0]); val z = min(b.to - pad, stand[2])
+        if (z < a) return null
+        return nx.coerceIn(a, z).takeIf { !blocked(it, b.at) }
+    }
+
+    /** Часть стенки, где помещается питомец. */
+    private fun climbable(b: Bar): FloatArray? {
+        val a = max(b.from + size * 0.3f, screen[1] + size * 0.5f); val z = min(b.to - size * 0.1f, screen[3] - size * 0.45f)
+        return if (b.vertical && z - a > size * 0.5f) floatArrayOf(a, z) else null
+    }
+    private fun roomLeft(b: Bar) = b.at - screen[0] > size * 0.85f
+    private fun roomRight(b: Bar) = screen[2] - b.at > size * 0.85f
+
+    /** Экран изменился (прокрутили, открыли другое): полоска уехала — едет с ней, исчезла — спрыгивает. */
+    fun refresh(list: List<Bar>) {
+        bars = list
+        val b = bar ?: return
+        val pos = if (b.vertical) y else x; val at = if (b.vertical) x else y
+        val m = list.filter { it.vertical == b.vertical && pos >= it.from - size * 0.2f && pos <= it.to + size * 0.2f && abs(it.at - at) < size * 0.3f }.minByOrNull { abs(it.at - at) }
+        if (m != null) { bar = m; lost = 0; if (!air) wantAt = m.at; return }
+        if (++lost < 2 || air) return
+        lost = 0; bar = null; queue.clear(); cur = null; left = min(left, 2)
+        impulse = "startle"; face = "surprised"
+        fall()
+    }
+
+    /** Спрыгнуть на ближайшую полку ниже или просто вниз. */
+    private fun fall() {
+        val from = y
+        val b = bars.filter { !it.vertical && it !== bar && it.at > from + size * 0.35f && it.at < from + size * 3.2f }
+            .mapNotNull { q -> spot(q, x)?.takeIf { abs(it - x) < size * 0.9f }?.let { q to it } }.minByOrNull { it.first.at }
+        if (b != null) queue += Move("leap", b.second, b.first.at, 0f, b.first)
+        else queue += Move("leap", clampX(x - sign(roll) * -size * 0.5f), clampY(y + size * 0.9f), 0f, null)
+    }
+
+    private fun go(tx: Float, ty: Float, run: Boolean = false) = Move("go", tx, ty, v = size * if (run) 1.35f else 0.62f)
+
+    /** Придумать следующую затею. */
+    private fun plan() {
+        val b = bar
+        if (b == null) { if (left <= 0) { done = true; return }; left--; mount(); return }
+        if (seen.lastOrNull() !== b) { seen += b; if (seen.size > 6) seen.removeAt(0) }
+        left--
+        if (b.vertical) { onWall(b); return }
+        if (left <= 0) {   // хватит: усаживается наверху и смотрит вокруг
+            queue += Move(if (rnd.nextFloat() < 0.45f) "lie" else "sit", sec = 3f + rnd.nextFloat() * 4f); queue += Move("end"); return
+        }
+        val opts = ArrayList<Pair<Float, () -> Unit>>()
+        val a = spot(b, b.from); val z = spot(b, b.to)
+        if (a != null && z != null && z - a > size * 0.6f) opts += 1.1f to {
+            var to = a + rnd.nextFloat() * (z - a)
+            if (abs(to - x) < size * 0.5f) to = if (x - a > z - x) a else z
+            to = to.coerceIn(x - size * 3.5f, x + size * 3.5f)
+            val run = rnd.nextFloat() < 0.3f
+            if (!run && rnd.nextFloat() < 0.4f) { queue += go((x + to) / 2f, b.at); queue += Move("wobble", sec = 1.3f) }
+            queue += go(to, b.at, run)
+            Unit
+        }
+        opts += 0.55f to { queue += Move("peek", sec = 1.4f + rnd.nextFloat() * 1.6f); Unit }
+        opts += 0.3f to { queue += Move("sit", sec = 1.6f + rnd.nextFloat() * 2f); Unit }
+        opts += 0.16f to { queue += Move("wobble", sec = 1f); queue += Move("slip"); Unit }
+        jumps(b).forEach { (w, m) -> opts += w to { approach(b, m); Unit } }
+        pick(opts)
+    }
+
+    /** Подойти по полоске к удобному месту и прыгнуть. */
+    private fun approach(b: Bar, m: Move) {
+        // под дальний прыжок подбегает к краю
+        val s = spot(b, m.x)
+        if (s != null && abs(s - x) > size * 0.25f && abs(m.x - x) > size * 0.9f) queue += go(s + (x - s).coerceIn(-size * 0.7f, size * 0.7f), b.at, run = true)
+        queue += Move("aim", m.x, m.y, sec = 0.5f + rnd.nextFloat() * 0.5f)
+        queue += m
+    }
+
+    private fun pick(opts: List<Pair<Float, () -> Unit>>) {
+        if (opts.isEmpty()) { fall(); return }
+        var r = rnd.nextFloat() * opts.fold(0f) { s, o -> s + o.first }
+        for (o in opts) { r -= o.first; if (r <= 0f) { o.second(); return } }
+        opts.last().second()
+    }
+
+    /** Куда можно прыгнуть отсюда: соседние полки и стенки. */
+    private fun jumps(from: Bar): List<Pair<Float, Move>> {
+        val out = ArrayList<Pair<Float, Move>>()
+        for (q in bars) {
+            if (q === from) continue
+            val fresh = if (seen.any { it === q }) 0.35f else 1f
+            if (!q.vertical) {
+                val s = spot(q, x + (rnd.nextFloat() - 0.5f) * size * 1.6f) ?: continue
+                val dy = q.at - y; val dx = abs(s - x)
+                if (dx > size * 2.1f || dy < -size * 1.6f || dy > size * 2.6f || abs(dy) < size * 0.18f && dx < size * 0.6f) continue
+                out += (if (dy < 0) 1.7f else 0.5f) * (if (q.at > screen[3] - 2f) 0.4f else 1f) * fresh to Move("leap", s, q.at, 0f, q)
+            } else {
+                val c = climbable(q) ?: continue
+                val toRight = q.at >= x      // стенка справа — тело слева от неё
+                if (abs(q.at - x) > size * 1.9f || (if (toRight) !roomLeft(q) else !roomRight(q))) continue
+                val ty = (y - size * (0.45f + rnd.nextFloat() * 0.4f)).coerceIn(c[0], c[1])
+                if (abs(ty - y) > size * 1.5f || blocked(q.at, ty)) continue
+                out += 1.1f * fresh to Move("leap", q.at, ty, if (toRight) -90f else 90f, q)
+            }
+        }
+        // не давать десяткам мелких полок задавить остальные затеи
+        val total = out.fold(0f) { s, o -> s + o.first }
+        return if (total > 2.6f) out.map { it.first * 2.6f / total to it.second } else out
+    }
+
+    private fun onWall(b: Bar) {
+        val c = climbable(b)
+        if (c == null) { fall(); return }
+        val hops = bars.filter { !it.vertical && it !== b }.mapNotNull { q ->
+            // верх стенки — часто угол: переваливается через край; или спрыгивает на соседнюю полку
+            val side = if (roll < 0) -1f else 1f
+            val s = spot(q, b.at + side * size * 0.45f) ?: spot(q, b.at - side * size * 0.4f) ?: return@mapNotNull null
+            if (abs(s - b.at) < size * 1.7f) q to s else null
+        }
+        val target = hops.filter { it.first.at > c[0] - size * 0.9f && it.first.at < c[1] + size * 0.6f }.let { l -> l.filter { q -> seen.none { it === q.first } }.ifEmpty { l } }.randomOrNull(rnd)
+        if (target == null || left <= 0) {
+            if (left > 0) queue += Move("go", b.at, c[0] + rnd.nextFloat() * (c[1] - c[0]), v = size * 0.5f)
+            if (left <= 0 && target != null) queue += Move("leap", target.second, target.first.at, 0f, target.first) else fall()
+            return
+        }
+        // лезет на уровень чуть выше полки, иногда съезжает вниз, прежде чем прыгнуть
+        val ty = (target.first.at - size * 0.25f).coerceIn(c[0], c[1])
+        if (rnd.nextFloat() < 0.25f && y + size * 0.8f < c[1]) queue += Move("slide", b.at, y + size * 0.6f, sec = 0.9f)
+        val far = (ty - y).coerceIn(-size * 5f, size * 5f)
+        queue += Move("go", b.at, y + far, v = size * 0.55f)
+        if (abs(target.first.at - (y + far)) < size * 1.5f) queue += Move("leap", target.second, target.first.at, 0f, target.first)
+    }
+
+    /** С пустого места — на ближайшую подходящую полоску. */
+    private fun mount() {
+        val c = ArrayList<Pair<Float, () -> Unit>>()
+        for (q in bars) {
+            if (!q.vertical) {
+                val s = spot(q, x + (rnd.nextFloat() - 0.5f) * size * 2f) ?: continue
+                val d = hypot(s - x, q.at - y)
+                c += d to {
+                    val side = if (x < s) -1f else 1f
+                    val ax = clampX(s + side * size * 0.7f); val ay = clampY(q.at + size * 0.8f)
+                    if (hypot(ax - x, ay - y) > size * 0.3f) queue += go(ax, ay, run = d > size * 3f)
+                    queue += Move("aim", s, q.at, sec = 0.6f); queue += Move("leap", s, q.at, 0f, q); Unit
+                }
+            } else {
+                val r = climbable(q) ?: continue
+                val toRight = if (!roomLeft(q)) false else if (!roomRight(q)) true else x < q.at
+                val ty = (y - size * 0.4f).coerceIn(r[0], r[1])
+                if (blocked(q.at, ty)) continue
+                c += hypot(q.at - x, ty - y) * 1.15f to {
+                    val ax = clampX(q.at + (if (toRight) -1f else 1f) * size * 0.8f); val ay = clampY(ty + size * 0.45f)
+                    if (hypot(ax - x, ay - y) > size * 0.3f) queue += go(ax, ay)
+                    queue += Move("aim", q.at, ty, sec = 0.5f); queue += Move("leap", q.at, ty, if (toRight) -90f else 90f, q); Unit
+                }
+            }
+        }
+        val near = c.sortedBy { it.first }.take(5)
+        if (near.isEmpty()) { done = true; return }
+        near[rnd.nextInt(near.size)].second()
+    }
+
+    private fun smooth(v: Float): Float { val u = v.coerceIn(0f, 1f); return u * u * (3f - 2f * u) }
+
+    fun update(dt0: Float) {
+        if (done) return
+        val dt = dt0.coerceIn(0f, 0.1f)
+        if (!wantAt.isNaN()) {   // полоска сдвинулась под лапами — плавно едет вместе с ней
+            val k = 1f - exp(-10f * dt)
+            if (bar?.vertical == true) x += (wantAt - x) * k else y += (wantAt - y) * k
+        }
+        var m = cur
+        if (m == null) {
+            if (queue.isEmpty()) plan()
+            m = queue.removeFirstOrNull() ?: return
+            cur = m; t = 0f; x0 = x; y0 = y; r0 = roll; landed = false; start(m)
+        }
+        t += dt
+        speed = 0f
+        val over = step(m, dt)
+        if (over && cur === m) { cur = null; air = false; crouch = 0f; stretch = 0f }
+    }
+
+    private fun start(m: Move) {
+        lookX = Float.NaN; lookY = Float.NaN; crouch = 0f; stretch = 0f; pose = "stand"
+        when (m.kind) {
+            "go" -> { pose = "walk"; face = "curious" }
+            "aim" -> { face = "curious"; lookX = m.x; lookY = m.y; if (roll == 0f && abs(m.x - x) > 4f) heading = if (m.x > x) 0f else 180f }
+            "leap" -> { face = "excited"; lookX = m.x; lookY = m.y; if (abs(m.x - x) > size * 0.12f) heading = if (m.x > x) 0f else 180f else if (m.roll != 0f) heading = if (m.roll < 0) 0f else 180f }
+            "sit" -> { pose = "sit"; face = "happy"; heading = 90f }
+            "lie" -> { pose = "lie"; face = "content"; heading = if (rnd.nextBoolean()) 50f else 130f }
+            "peek" -> { pose = "sit"; face = "curious"; heading = if (heading > 90f) 130f else 50f; lookX = x + (rnd.nextFloat() - 0.5f) * size * 2f; lookY = y + size * 2f }
+            "wobble" -> { face = "surprised"; impulse = "startle" }
+            "slide" -> { face = "surprised"; impulse = "startle" }
+            "slip" -> { face = "surprised"; bar?.let { val me = it; bar = me }; fall(); }
+            "end" -> done = true
+        }
+    }
+
+    private fun step(m: Move, dt: Float): Boolean = when (m.kind) {
+        "go" -> {
+            val dx = m.x - x; val dy = m.y - y
+            // вдоль полоски едет только своя координата: поперёк держит wantAt
+            val b = bar
+            val d = if (b == null) hypot(dx, dy) else if (b.vertical) abs(dy) else abs(dx)
+            // по стенке карабкается рывками
+            val v = min(m.v * (if (b?.vertical == true) 0.65f + 0.7f * abs(sin(t * 5f)) else 1f), d * 5f + size * 0.12f) * min(1f, 0.25f + t * 3f)
+            val s = min(d, v * dt)
+            if (d > 0.5f) {
+                if (b == null) { x += dx / d * s; y += dy / d * s; heading = (Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()).toFloat() + 360f) % 360f }
+                else if (b.vertical) { y += sign(dy) * s; heading = if ((dy < 0) == (roll < 0)) 0f else 180f }
+                else { x += sign(dx) * s; heading = if (dx > 0) 0f else 180f }
+                speed = v
+            }
+            d <= 0.5f + s || t > 12f
+        }
+        "leap" -> {
+            val d = hypot(m.x - x0, m.y - y0) / size
+            val c = 0.26f; val f = 0.34f + 0.16f * min(d, 3f); val u = ((t - c) / f).coerceIn(0f, 1f)
+            if (t < c) { crouch = smooth(t / c) }
+            else {
+                if (!air && u < 1f) { air = true; bar = null; wantAt = Float.NaN; stretch = 1f }
+                val arc = size * (0.22f + 0.10f * min(d, 2.5f)) * (if (m.y - y0 > size * 0.4f) 0.55f else 1f)
+                // вверх — резко в начале, вниз — с ускорением: как настоящий прыжок
+                x = x0 + (m.x - x0) * u; y = y0 + (m.y - y0) * u - 4f * arc * u * (1f - u)
+                roll = r0 + (m.roll - r0) * smooth(u)
+                crouch = 0f; stretch = 1f - u * 0.6f
+                if (u >= 1f) {
+                    if (!landed) { landed = true; air = false; x = m.x; y = m.y; roll = m.roll; bar = m.bar; wantAt = Float.NaN; stretch = 0f; impulse = "land" }
+                    crouch = 1f - smooth((t - c - f) / 0.24f)
+                }
+            }
+            t >= c + f + 0.24f
+        }
+        "wobble" -> { val k = 1f - t / m.sec; roll = 10f * sin(t * 10f) * k; stretch = 0f; val o = t >= m.sec; if (o) roll = 0f; o }
+        "slide" -> {   // не удержался — съезжает по стенке
+            val u = smooth(t / m.sec); y = y0 + (m.y - y0) * u; crouch = 0.4f; t >= m.sec
+        }
+        "slip" -> true
+        else -> t >= m.sec
+    }
+}

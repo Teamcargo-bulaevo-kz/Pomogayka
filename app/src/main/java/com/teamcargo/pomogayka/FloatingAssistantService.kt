@@ -129,6 +129,7 @@ class FloatingAssistantService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Health.watch(this)
         startAsForeground()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         screenOn = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
@@ -153,6 +154,7 @@ class FloatingAssistantService : Service() {
     companion object {
         const val PET = "com.teamcargo.pomogayka.PET"
         const val BALL = "com.teamcargo.pomogayka.BALL"
+        const val CLIMB = "com.teamcargo.pomogayka.CLIMB"
         const val BALL_OFF = "com.teamcargo.pomogayka.BALL_OFF"
     }
 
@@ -162,8 +164,18 @@ class FloatingAssistantService : Service() {
             PET -> brain?.petFromButton()
             BALL -> brain?.giveBall()
             BALL_OFF -> brain?.takeBall()
+            CLIMB -> brain?.climbFromButton()
         }
         return START_STICKY
+    }
+
+    /** Приложение смахнули из недавних: питомец остаётся, а если телефон всё же закроет — вернётся через пару секунд. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val i = Intent(this, FloatingAssistantService::class.java)
+        val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 20, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        else PendingIntent.getService(this, 20, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        (getSystemService(ALARM_SERVICE) as android.app.AlarmManager).set(android.app.AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 2000, pi)
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun command(code: Int, title: String, action: String) = Notification.Action.Builder(
@@ -249,6 +261,7 @@ class FloatingAssistantService : Service() {
                 pet = pet
             ).also { it.start() }
             registerVolume()
+            ScreenLinesService.onClick = { cx, cy -> brain?.onScreenTouch(cx, cy) }
             return
         }
         handler.postDelayed(wanderTask, 4500L)
@@ -431,6 +444,7 @@ class FloatingAssistantService : Service() {
 
     override fun onDestroy() {
         if (volumeRegistered) try { unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
+        ScreenLinesService.onClick = null
         brain?.ball?.remove()
         handler.removeCallbacks(timerTask)
         handler.removeCallbacks(blinkTask)

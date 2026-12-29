@@ -1,5 +1,7 @@
 package com.teamcargo.pomogayka
 
+import com.teamcargo.pomogayka.rig.Bar
+import com.teamcargo.pomogayka.rig.ScreenFrame
 import kotlin.random.Random
 
 /** Случайное число в диапазоне [from, until). */
@@ -28,6 +30,14 @@ data class PointOfInterest(
  */
 interface ScreenAwareness {
     fun pointsOfInterest(screenW: Int, screenH: Int): List<PointOfInterest>
+    /** Полоски, по которым можно лазить (координаты экрана). Минимум — края экрана. */
+    fun bars(screenW: Float, screenH: Float, minLen: Float): List<Bar> = ScreenFrame.edges(0f, 0f, screenW, screenH)
+    /** Номер снимка полосок: изменился — пора взять [bars] заново. */
+    val barsVersion: Int get() = 0
+    /** Попросить посмотреть на экран ещё раз. */
+    fun refreshBars() {}
+    /** Видит настоящие полоски, а не только края. */
+    val seesBars: Boolean get() = false
     fun onStudied(poi: PointOfInterest) {}
     /** Последнее известное место касания пользователя (лисёнку интересно, что там трогали). */
     fun rememberTouch(x: Float, y: Float) {}
@@ -35,6 +45,12 @@ interface ScreenAwareness {
 
 class HeuristicScreenAwareness : ScreenAwareness {
     private var lastTouch: Pair<Float, Float>? = null
+
+    override val barsVersion get() = ScreenLinesService.version
+    override val seesBars get() = ScreenLinesService.enabled
+    override fun refreshBars() = ScreenLinesService.request()
+    override fun bars(screenW: Float, screenH: Float, minLen: Float) =
+        ScreenFrame.fromRects(ScreenLinesService.rects, screenW, screenH, minLen) + ScreenFrame.edges(0f, 0f, screenW, screenH)
 
     override fun rememberTouch(x: Float, y: Float) { lastTouch = x to y }
 

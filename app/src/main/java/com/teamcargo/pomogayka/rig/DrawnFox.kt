@@ -39,6 +39,8 @@ class DrawnFox {
     /** Протянутая лапка 0..1. */
     var pawHold = 0f
     /** Кружится голова или обморок — не стоит запускать другие действия. */
+    /** Сейчас что-то делает: рисовать на полной частоте; иначе хватает и половины. */
+    val lively get() = busy || waveT >= 0f || groomT >= 0f || batT >= 0f || yawnT >= 0f || shakeT >= 0f || listenT >= 0f || startleT >= 0f || sniffT >= 0f || stepT >= 0f || pawUp > 0.03f || paceV > 8f || abs(turnV) > 6f
     val busy get() = faintT >= 0f || dizzyT >= 0f
     /** Куда смотреть: -1..1 по горизонтали (влево-вправо на экране) и вертикали. */
     var lookX = 0f
@@ -54,6 +56,9 @@ class DrawnFox {
     var stretch = 0f
     /** Наклон головы, градусы. */
     var headTilt = 0f
+    /** Тень на земле 0..1: в прыжке между полосками и на стенке её нет. */
+    var shadow = 1f
+    private var shadowV = 1f
     /** Высота над землёй (единицы рига): тень остаётся на земле. */
     var lift = 0f
     /** Потянулся: грудь к земле, попа вверх 0..1 (только стоя). */
@@ -179,6 +184,7 @@ class DrawnFox {
     fun update(dt0: Float) {
         val dt = dt0.coerceIn(0f, 0.1f)
         time += dt
+        shadowV += (shadow - shadowV) * min(1f, dt * 16f)
         val pi2 = 2f * PI.toFloat()
 
         // --- разворот: по кратчайшей дуге, голова ведёт, тело догоняет
@@ -394,7 +400,7 @@ class DrawnFox {
         proj(0f, 0f, 0f)
         val shW = 92f + 30f * lieV + abs(hc) * 30f
         val shK = (1f - lift / 260f).coerceIn(0.4f, 1f)
-        for (q in 0 until 7) c0.fillPolygon(ellipse(sx - 4f, sy + lift, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f))
+        for (q in 0 until 7) c0.fillPolygon(ellipse(sx - 4f, sy + lift, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f * shadowV))
 
         val c: RigCanvas = if (cat) warp.also { w ->
             w.out = c0; w.cx = sx; w.cy = sy; w.q = jelly.value.coerceIn(-0.3f, 0.8f); w.sway = sway.value

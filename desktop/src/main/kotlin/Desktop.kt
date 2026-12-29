@@ -1,5 +1,8 @@
 import com.teamcargo.pomogayka.rig.Coat
+import com.teamcargo.pomogayka.rig.Bar
+import com.teamcargo.pomogayka.rig.Climber
 import com.teamcargo.pomogayka.rig.DrawnFox
+import com.teamcargo.pomogayka.rig.ScreenFrame
 import com.teamcargo.pomogayka.rig.YarnArt
 import java.awt.*
 import java.awt.event.*
@@ -20,6 +23,7 @@ import kotlin.random.Random
 const val W = 220                 // размер окна лисёнка
 const val S = W / 400f * DrawnFox.SCALE   // пикселей в единице рига
 const val GROUND = W * 0.90f              // где в окне земля
+const val BODY = W * 0.36f                // середина тела над землёй
 val PETS = listOf("fox" to "Лисёнок", "cat" to "Котик", "dog" to "Собачка")
 val prefs: Preferences = Preferences.userRoot().node("pomogayka")
 
@@ -121,6 +125,44 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
 }
 
 // =====================================================================
+// Полоски экрана: края окон, панелей, кнопок
+// =====================================================================
+/**
+ * Находит на экране длинные прямые границы, чтобы питомец мог по ним лазить.
+ * Кусок экрана вокруг питомца смотрится в памяти и сразу забывается: не сохраняется и никуда не отправляется.
+ */
+object ScreenLines {
+    /** macOS спрашивает разрешение на запись экрана — там включается вручную из меню. */
+    var on: Boolean
+        get() = prefs.getBoolean("lines", !System.getProperty("os.name").lowercase().contains("mac"))
+        set(v) { prefs.putBoolean("lines", v); bars = emptyList(); version++ }
+    @Volatile var bars: List<Bar> = emptyList(); private set
+    @Volatile var version = 0; private set
+    @Volatile private var busy = false
+    private val robot by lazy { try { Robot() } catch (_: Exception) { null } }
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lines").apply { isDaemon = true } }
+
+    /** Посмотреть вокруг точки; [skip] — окна самого питомца и клубка. */
+    fun look(cx: Int, cy: Int, skip: List<Rectangle>) {
+        if (!on || busy) return
+        busy = true
+        worker.execute {
+            try {
+                val area = Rectangle(cx - 520, cy - 620, 1040, 1000).intersection(screenBounds())
+                val img = if (area.isEmpty) null else robot?.createScreenCapture(area)
+                if (img != null) {
+                    val px = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+                    val found = ScreenFrame.fromPixels(px, img.width, img.height, (W * 0.6f).toInt(),
+                        skip.map { intArrayOf(it.x - area.x, it.y - area.y, it.x - area.x + it.width, it.y - area.y + it.height) })
+                    bars = found.map { if (it.vertical) Bar(true, it.at + area.x, it.from + area.y, it.to + area.y) else Bar(false, it.at + area.y, it.from + area.x, it.to + area.x) }
+                    version++
+                }
+            } catch (_: Exception) {} finally { busy = false }
+        }
+    }
+}
+
+// =====================================================================
 // Лисёнок
 // =====================================================================
 class Fox {
@@ -210,10 +252,46 @@ class Fox {
         actLie = Random.nextFloat() < 0.4f
         actA = when (name) { "tv" -> 270f + Random.nextFloat() * 28f - 14f; "lounge" -> 90f + Random.nextFloat() * 120f - 60f; "spin" -> if (Random.nextBoolean()) 1f else -1f; else -> Random.nextFloat() * 6f }
     }
-    private fun stopAct() { act = ""; rig.bow = 0f; rig.headTurn = 0f; rig.hand = 0f; rig.fly = null; rig.purr = 0f; rig.headTilt = 0f; gaze = null }
+    private fun stopAct() { act = ""; rig.bow = 0f; rig.headTurn = 0f; rig.hand = 0f; rig.fly = null; rig.purr = 0f; rig.headTilt = 0f; gaze = null
+        if (climber != null) { climber = null; rig.crouch = 0f; rig.stretch = 0f; rig.shadow = 1f; climbEnd = System.currentTimeMillis(); vx = 0f; vy = 0f; stillFor = 0.2f }
+    }
+
+    // ---------- лазает по полоскам ----------
+    private var climber: Climber? = null
+    private var roll = 0f; private var climbEnd = 0L; private var barsSeen = 0; private var lookAgain = 0f
+
+    fun climb() {
+        if (carried || rig.busy) return
+        if (sleeping) { sleeping = false; lastMouseMove = System.currentTimeMillis() }
+        startAct("climb", 600f)
+        ScreenLines.look(fx.toInt(), fy.toInt(), ownWindows())
+    }
+    private fun ownWindows() = listOfNotNull(win.bounds, ball?.win?.bounds)
+    private fun allBars(): List<Bar> { val b = screenBounds(); return ScreenLines.bars + ScreenFrame.edges(b.x.toFloat(), b.y.toFloat(), b.maxX.toFloat(), b.maxY.toFloat()) }
+
+    private fun updateClimb(dt: Float) {
+        var c = climber
+        if (c == null) {
+            rig.expression = "curious"
+            if (actT < 0.5f) return      // оглядывается, пока ищутся полоски
+            val b = screenBounds(); barsSeen = ScreenLines.version; lookAgain = 0f
+            c = Climber(fx, fy, W.toFloat(), allBars(), floatArrayOf(b.x + W * 0.5f, b.y + W * 0.9f, b.maxX.toFloat() - W * 0.5f, b.maxY.toFloat()),
+                floatArrayOf(b.x.toFloat(), b.y.toFloat(), b.maxX.toFloat(), b.maxY.toFloat())) { px, py -> System.currentTimeMillis() < awayUntil && hypot(px - fromX, py - fromY) < W * 1.2f }
+            climber = c
+        }
+        lookAgain += dt
+        if (lookAgain > 0.9f && !c.air) { lookAgain = 0f; ScreenLines.look(fx.toInt(), fy.toInt(), ownWindows()) }
+        if (barsSeen != ScreenLines.version) { barsSeen = ScreenLines.version; c.refresh(allBars()) }
+        c.update(dt)
+        fx = c.x; fy = c.y; roll = c.roll
+        rig.expression = c.face; rig.crouch = c.crouch; rig.stretch = c.stretch; rig.shadow = if (c.air || abs(roll) > 20f) 0f else 1f
+        gaze = if (c.lookX.isNaN()) null else Point(c.lookX.toInt(), c.lookY.toInt())
+        c.takeImpulse()?.let { if (it != "land") rig.impulse(it) }
+        if (c.done) { if (c.heading != 90f) face(if (c.heading < 90f || c.heading > 270f) 1f else -1f); actT = actLen }
+    }
 
     private fun pickAct() {
-        val all = listOf("tv" to 0.6f, "lounge" to (if (pet == "cat") 0.7f else 0.4f), "spin" to (if (pet == "dog") 0.4f else 0.25f), "bow" to 0.3f, "fly" to 0.45f, "stroll" to 0.8f, "wave" to 0.15f, "groom" to 0.35f)
+        val all = listOf("tv" to 0.6f, "lounge" to (if (pet == "cat") 0.7f else 0.4f), "spin" to (if (pet == "dog") 0.4f else 0.25f), "bow" to 0.3f, "fly" to 0.45f, "climb" to (if (!ScreenLines.on) 0.2f else if (pet == "cat") 1.2f else 0.8f), "stroll" to 0.8f, "wave" to 0.15f, "groom" to 0.35f)
             .filter { it.first != lastAct }
         var r = Random.nextFloat() * all.sumOf { it.second.toDouble() }.toFloat()
         when (val a = all.first { r -= it.second; r <= 0f }.first) {
@@ -221,6 +299,7 @@ class Fox {
             "lounge" -> startAct(a, 7f + Random.nextFloat() * 9f)
             "spin" -> startAct(a, 0.85f * Random.nextInt(2, 4))
             "bow" -> startAct(a, 1.7f)
+            "climb" -> climb()
             "fly" -> startAct(a, 4.5f + Random.nextFloat() * 3f)
             "stroll" -> {
                 startAct(a, 12f); val b = screenBounds()
@@ -245,6 +324,7 @@ class Fox {
                 if (tick) { actNext = actT + 1.8f + Random.nextFloat() * 2f; gaze = Point((fx + (Random.nextFloat() * 2 - 1) * 300).toInt(), (fy - 100 - Random.nextFloat() * 350).toInt()); if (Random.nextFloat() < 0.3f) rig.impulse("listenL") }
             }
             "lounge" -> if (tick) { actNext = actT + 1.6f + Random.nextFloat() * 2.2f; rig.expression = if (Random.nextFloat() < 0.35f) "content" else "neutral"; gaze = Point((fx + (Random.nextFloat() * 2 - 1) * 400).toInt(), (fy - Random.nextFloat() * 300).toInt()) }
+            "climb" -> updateClimb(dt)
             "bow" -> { rig.bow = 1f; rig.expression = "content" }
             "spin" -> { rig.expression = "excited"; rig.speed = 190f }
             "fly" -> {
@@ -267,6 +347,8 @@ class Fox {
         for ((id, t) in PETS) pets.add(JMenuItem(t).apply { addActionListener { setPet(id) } })
         m.add(pets); m.add(coats)
         m.add(JMenuItem(if (ball == null) "Дать клубок" else "Убрать клубок").apply { addActionListener { if (ball == null) throwBall() else removeBall() } })
+        m.add(JMenuItem("Полазить").apply { addActionListener { climb() } })
+        m.add(JCheckBoxMenuItem("Видит окна и лазает по ним", ScreenLines.on).apply { addActionListener { ScreenLines.on = isSelected } })
         m.add(JMenuItem(if (sleeping) "Разбудить" else "Уложить спать").apply { addActionListener { if (sleeping) wake() else sleep() } })
         m.addSeparator()
         m.add(JMenuItem("Выход").apply { addActionListener { System.exit(0) } })
@@ -335,7 +417,14 @@ class Fox {
             if (act != "") updateAct(dt) else if (actionLock <= 0f && !rig.busy) think(mouse, moved, now, dt)
         }
         if (sleeping && act == "pet") updateAct(dt)
-        if (!carried) walk(dt)
+        if (climber == null) {
+            if (!carried) walk(dt)
+            roll = if (abs(roll) < 0.5f) 0f else roll * exp(-11f * dt)
+            if (!carried && now - climbEnd < 900) {   // слез со стенки у края — отходит туда, где помещается целиком
+                val b0 = screenBounds(); val k = 1f - exp(-12f * dt)
+                fx += (fx.coerceIn(b0.x + W * 0.5f, b0.maxX.toFloat() - W * 0.5f) - fx) * k; fy += (fy.coerceIn(b0.y + W * 0.9f, b0.maxY.toFloat()) - fy) * k
+            }
+        }
         if (act == "spin") rig.speed = 190f
         if (crouchRelease >= 0f) { crouchRelease -= dt; if (crouchRelease < 0f) rig.crouch = 0f }
 
@@ -354,6 +443,7 @@ class Fox {
             act == "spin" -> ((90f + actA * 423f * actT) % 360f + 360f) % 360f
             else -> 90f - facing * 30f   // сидит вполоборота
         }
+        climber?.let { c -> rig.heading = c.heading; rig.speed = c.speed / S; rig.sit = if (c.pose == "sit") 1f else 0f; rig.lie = if (c.pose == "lie") 1f else 0f; stillFor = 0.2f }
         val excited = rig.expression == "excited" || rig.expression == "happy"
         rig.wag = if (excited) 1f else 0.35f; rig.wagHz = if (excited) 2.2f else 0.7f
         rig.update(dt)
@@ -477,13 +567,16 @@ class Fox {
 
     private fun place() {
         // земля под лапами: точка (200, 392) рига совпадает с (fx, fy)
-        win.setLocation((fx - W / 2f).roundToInt(), (fy - GROUND).roundToInt())
+        // повёрнутое тело вращается вокруг середины, а лапы остаются на месте — окно сдвигается
+        val a = roll * PI.toFloat() / 180f
+        win.setLocation((fx - W / 2f + BODY * sin(a)).roundToInt(), (fy - GROUND + BODY * (1f - cos(a))).roundToInt())
     }
 
     private fun drawFox(g: Graphics2D) {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+        if (roll != 0f) g.rotate(Math.toRadians(roll.toDouble()), W / 2.0, (GROUND - BODY).toDouble())
         g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0)
         canvas.g = g
         rig.draw(canvas)
@@ -526,6 +619,7 @@ fun main(args: Array<String>) {
     System.setProperty("sun.java2d.opengl", "true")
     SwingUtilities.invokeLater {
         val fox = Fox()
+        if (args.firstOrNull() == "--climb") Timer(3000) { fox.climb() }.apply { isRepeats = false; start() }   // сразу полазить — удобно проверять
         // значок в трее: меню, даже если лисёнок убежал за край
         if (SystemTray.isSupported()) try {
             val icon = renderFox(DrawnFox().apply { repeat(30) { update(0.03f) } }, 64)
@@ -536,6 +630,7 @@ fun main(args: Array<String>) {
             menu.add(pets)
             menu.add(MenuItem("Дать клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.throwBall() } } })
             menu.add(MenuItem("Убрать клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.removeBall() } } })
+            menu.add(MenuItem("Полазить").apply { addActionListener { SwingUtilities.invokeLater { fox.climb() } } })
             menu.add(MenuItem("Выход").apply { addActionListener { System.exit(0) } })
             SystemTray.getSystemTray().add(TrayIcon(icon, "Помогайка", menu).apply { isImageAutoSize = true })
         } catch (_: Exception) {}

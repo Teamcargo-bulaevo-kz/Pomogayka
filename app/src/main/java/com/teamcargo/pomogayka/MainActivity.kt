@@ -28,6 +28,9 @@ class MainActivity : Activity() {
     private lateinit var petTitle: TextView
     private lateinit var coatButton: Button
     private lateinit var styleButton: Button
+    private lateinit var linesButton: Button
+    private lateinit var batteryButton: Button
+    private lateinit var stopInfo: TextView
 
     // цвета свои для светлой и тёмной темы, чтобы телефон не перекрашивал экран сам
     private val night by lazy { (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES }
@@ -43,6 +46,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Health.watch(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(32))
@@ -54,6 +58,7 @@ class MainActivity : Activity() {
         root.addView(row(
             button("Показать", accent = true) { enableAssistant() },
             button("Убрать") {
+                prefs.edit().putBoolean("pet_on", false).apply()
                 stopService(Intent(this, FloatingAssistantService::class.java))
                 Toast.makeText(this, "Помогайка убрана", Toast.LENGTH_SHORT).show()
             }
@@ -67,6 +72,24 @@ class MainActivity : Activity() {
         val play = card(root, "Поиграть")
         play.addView(row(button("🤚\nПогладить") { command(FloatingAssistantService.PET) }, button("🧶\nДать клубок") { command(FloatingAssistantService.BALL) },
             button("🧺\nУбрать клубок") { command(FloatingAssistantService.BALL_OFF) }))
+
+        play.addView(button("🧗  Полазить по экрану") { command(FloatingAssistantService.CLIMB) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
+
+        val lines = card(root, "Лазанье по полоскам")
+        lines.addView(label("Без разрешения он лазает только по краям экрана. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей. " +
+            "Берутся только прямоугольники и место нажатия — тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
+        linesButton = button("") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Toast.makeText(this, "Найди «Помогайка: лазанье по экрану» (на Xiaomi — в «Скачанных приложениях») и включи", Toast.LENGTH_LONG).show()
+        }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } }
+        lines.addView(linesButton)
+
+        val live = card(root, "Чтобы не пропадал")
+        stopInfo = label("", 14f, cText)
+        live.addView(stopInfo)
+        live.addView(label("Телефоны (особенно Xiaomi) закрывают приложения в фоне. Разреши работу без ограничений и автозапуск — и питомец будет жить дальше.", 13f, cHint, top = 6))
+        batteryButton = button("") { allowBattery() }
+        live.addView(row(batteryButton, button("Автозапуск") { openAutostart() }).also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
 
         val fox = card(root, "Лисёнок")
         petTitle = fox.getChildAt(0) as TextView
@@ -172,6 +195,31 @@ class MainActivity : Activity() {
         startService(Intent(this, FloatingAssistantService::class.java).setAction(action))
     }
 
+    override fun onResume() {
+        super.onResume()
+        linesButton.text = if (ScreenLinesService.enabled) "Полоски видит ✓" else "Разрешить видеть полоски"
+        val free = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+        batteryButton.text = if (free) "Без ограничений ✓" else "Не усыплять"
+        val why = Health.lastStop(this)
+        stopInfo.text = if (why == null) "" else "Последняя остановка: $why"
+        stopInfo.visibility = if (why == null) View.GONE else View.VISIBLE
+        // питомец был включён, но телефон его закрыл — возвращаем
+        if (prefs.getBoolean("pet_on", false) && Settings.canDrawOverlays(this)) startService(Intent(this, FloatingAssistantService::class.java))
+    }
+
+    private fun allowBattery() {
+        try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) } catch (_: Exception) { openDetails() }
+    }
+
+    /** Настройка автозапуска Xiaomi; на других телефонах — страница приложения. */
+    private fun openAutostart() {
+        try {
+            startActivity(Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+        } catch (_: Exception) { openDetails() }
+    }
+
+    private fun openDetails() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+
     private fun updateSelected() {
         for ((id, b) in petButtons) paint(b, id == pet)
         petTitle.text = when (pet) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
@@ -192,6 +240,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Разреши показ поверх других окон, вернись и нажми кнопку ещё раз", Toast.LENGTH_LONG).show()
             return
         }
+        prefs.edit().putBoolean("pet_on", true).apply()
         startService(Intent(this, FloatingAssistantService::class.java))
         Toast.makeText(this, "Помогайка появилась на экране", Toast.LENGTH_SHORT).show()
     }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
+import com.teamcargo.pomogayka.rig.Climber
+import com.teamcargo.pomogayka.rig.Bar
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
@@ -82,6 +84,14 @@ class FoxBrain(
     private var touchY = Float.NaN
     private var mischiefAfter = 0L
     private var lastPlan = ""
+    // ---- лазанье по полоскам ----
+    private var climbAt = -10_000L          // последний кадр, когда лазал
+    private var winX = startX.toFloat()     // где окно на самом деле (на стенке оно сдвинуто относительно лап)
+    private var winY = startY.toFloat()
+    private var originSX = 0f               // координаты окна и экрана могут отличаться на высоту строки состояния
+    private var originSY = 0f
+    private var stillSince = 0L
+    private val loc = IntArray(2)
     // ---- тряска на руках ----
     private var carryVY = 0f
     private var shakeE = 0f
@@ -224,9 +234,21 @@ class FoxBrain(
             else -> runQueue(now)
         }
 
-        x = x.coerceIn(0f, maxX); y = y.coerceIn(minY, maxY)
-        val ix = x.toInt(); val iy = y.toInt()
-        if (ix != shownX || iy != shownY) { shownX = ix; shownY = iy; moveWindow(ix, iy) }
+        val climbing = now - climbAt < 100
+        if (!climbing) {
+            view.roll = if (abs(view.roll) < 0.5f) 0f else view.roll * exp(-11f * dt)
+            // слез со стенки у края — плавно отходит туда, где помещается целиком
+            val k = if (now - climbAt < 900) 1f - exp(-12f * dt) else 1f
+            x += (x.coerceIn(0f, maxX) - x) * k; y += (y.coerceIn(minY, maxY) - y) * k
+        }
+        // повёрнутое тело вращается вокруг середины, а под лапами остаётся точка (x, y): окно сдвигается
+        val a = view.roll * PI.toFloat() / 180f; val h = petW * PetAvatarView.BODY
+        val ideX = x + h * sin(a); val ideY = y + h * (1f - kotlin.math.cos(a))
+        winX = ideX.coerceIn(0f, maxX); winY = ideY.coerceIn(0f, maxY)
+        view.shiftX = ideX - winX; view.shiftY = ideY - winY
+        val ix = winX.toInt(); val iy = winY.toInt()
+        if (ix != shownX || iy != shownY) { shownX = ix; shownY = iy; stillSince = now; moveWindow(ix, iy) }
+        else if (now - stillSince > 400 && now - stillSince < 2_000 && view.isAttachedToWindow) { view.getLocationOnScreen(loc); originSX = (loc[0] - ix).toFloat(); originSY = (loc[1] - iy).toFloat() }
         view.setWorld(x, y)
         if (now - lastSave > 30_000) { lastSave = now; save() }
     }
@@ -290,10 +312,11 @@ class FoxBrain(
     private fun resetPose() {
         view.pose = null; view.headingTo = Float.NaN; view.headTurn = 0f; view.bowing = false
         view.pace = 0f; view.hand = 0f; view.fly = null
+        view.climbHeading = Float.NaN; view.airborne = false
     }
 
     /** Смотреть на точку экрана. */
-    private fun lookScreen(sx: Float, sy: Float) = view.lookAt(sx - x, sy - y)
+    private fun lookScreen(sx: Float, sy: Float) = view.lookAt(sx - winX, sy - winY)
 
     private fun attention() {
         lastAttention = SystemClock.uptimeMillis()
@@ -664,6 +687,7 @@ class FoxBrain(
             Triple("tv", if (view.cartoon) 0.6f else 0f, ::planTV),
             Triple("lounge", if (view.cartoon) 0.25f + 0.35f * calm + (if (pet == "cat") 0.3f else 0f) else 0f, ::planLounge),
             Triple("fly", if (view.cartoon) (0.2f + 0.35f * character.playfulness) * energy else 0f, ::planButterfly),
+            Triple("climb", if (view.cartoon) (0.15f + 0.9f * boredom + 0.35f * character.activity) * energy * (if (awareness.seesBars) 1.4f else 0.45f) * (if (pet == "cat") 1.4f else 1f) else 0f, ::planClimb),
             Triple("mischief", if (now > mischiefAfter && now > avoidUntil) (0.15f + 0.35f * character.playfulness) * energy * (if (touched) 1.8f else 0.6f) else 0f, ::planMischief)
         ).filter { it.first != lastPlan }      // одно и то же дважды подряд не делает
         var r = Random.nextFloat() * plans.sumOf { it.second.toDouble() }.toFloat()
@@ -723,6 +747,61 @@ class FoxBrain(
         return Step(850L * turns, onStart = { view.setFrame("idle"); view.pose = "stand"; view.pace = 190f; view.expression = "excited"; view.wagAmp = 16f; view.wagMs = 500 },
             onUpdate = { u -> view.headingTo = ((90f + dir * 360f * turns * u) % 360f + 360f) % 360f
                 if (u >= 1f) { view.pace = 0f; view.pose = null; view.headingTo = Float.NaN } })
+    }
+
+    /** Полоски экрана в координатах окна питомца. */
+    private fun screenBars(): List<Bar> = awareness.bars(dm.widthPixels.toFloat(), dm.heightPixels + originSY, petW * 0.7f)
+        .map { if (it.vertical) Bar(true, it.at - originSX, it.from - originSY, it.to - originSY) else Bar(false, it.at - originSY, it.from - originSX, it.to - originSX) }
+
+    /** Скучно — лазает по каркасу экрана: по краям, а если разрешено видеть полоски — по кнопкам, карточкам и полям. */
+    private fun planClimb() {
+        awareness.refreshBars()
+        queue += Step(350, onStart = { view.setFrame("idle"); view.expression = "curious"; lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
+        var c: Climber? = null
+        var last = 0L; var askAt = 0L; var seen = 0
+        val foot = petH - PetAvatarView.GROUND * petW
+        lateinit var me: Step
+        me = Step(600_000L, onStart = {
+            resetPose()
+            seen = awareness.barsVersion
+            val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
+            c = Climber(x + petW / 2f, y + foot, petW.toFloat(), screenBars(), floatArrayOf(petW / 2f, minY + foot, w - petW / 2f, maxY + foot), floatArrayOf(0f, 0f, w, h)) { px, py ->
+                SystemClock.uptimeMillis() < avoidUntil && hypot(px - petW / 2f - avoidX, py - foot - avoidY) < petW * 1.5f
+            }
+            last = SystemClock.uptimeMillis(); askAt = last
+        }, onUpdate = { _ ->
+            val q = c; val now = SystemClock.uptimeMillis()
+            if (q != null && !q.done) {
+                climbAt = now
+                if (now - askAt > 700) { askAt = now; awareness.refreshBars() }
+                if (awareness.barsVersion != seen) { seen = awareness.barsVersion; q.refresh(screenBars()) }
+                // палец на нём — замирает и ждёт, что будет
+                if (!touching) q.update((now - last) / 1000f)
+                last = now
+                x = q.x - petW / 2f; y = q.y - foot
+                view.roll = q.roll; view.climbHeading = q.heading; view.climbSpeed = if (touching) 0f else q.speed; view.airborne = q.air
+                view.crouch = q.crouch; view.stretch = q.stretch; view.expression = q.face
+                view.pose = if (q.pose == "sit" || q.pose == "lie") q.pose else "stand"
+                view.wagAmp = 9f; view.wagMs = 900
+                if (q.lookX.isNaN()) view.lookAway() else lookScreen(q.lookX, q.lookY)
+                q.takeImpulse()?.let { if (it == "land") { if (abs(q.roll) < 20f) view.puff() } else view.rigImpulse(it) }
+            } else {
+                me.ms = 0
+                val h = view.climbHeading
+                resetPose(); view.crouch = 0f; view.stretch = 0f
+                if (!h.isNaN() && h != 90f) view.face(if (h < 90f || h > 270f) 1f else -1f)
+            }
+        })
+        queue += me
+        queue += Step(300, onStart = { relax() })
+        boredom = (boredom - 0.4f).coerceAtLeast(0f); energy = (energy - 0.02f).coerceAtLeast(0f)
+    }
+
+    /** Кнопка «Полазить». */
+    fun climbFromButton() {
+        if (mode != Mode.AUTO || view.rigBusy) return
+        if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
+        interrupt(); lastPlan = "climb"; planClimb()
     }
 
     /** Прилетела бабочка: следит, пробует поймать лапкой, она улетает. */
@@ -1076,7 +1155,7 @@ class FoxBrain(
     /** Палец на питомце (с запасом, чтобы удобно было гладить). */
     private fun insideFox(fx: Float, fy: Float): Boolean {
         val m = petW * 0.35f
-        return fx >= x - m && fx <= x + petW + m && fy >= y - m * 0.5f && fy <= y + petH + m
+        return fx >= winX - m && fx <= winX + petW + m && fy >= winY - m * 0.5f && fy <= winY + petH + m
     }
 
     /** Его отодвинули: послушно отходит в ту сторону и 5–10 секунд не лезет обратно. */

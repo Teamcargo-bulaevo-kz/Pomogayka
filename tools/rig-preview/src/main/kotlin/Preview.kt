@@ -262,6 +262,7 @@ fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): Strin
 fun main(args: Array<String>) {
     if (args.getOrNull(6) == "drawn") { drawnMain(args); return }
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
+    if (args.getOrNull(6) == "climb") { climbMain(args); return }
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
     val fps = args.getOrElse(3) { "30" }.toInt()
@@ -374,6 +375,64 @@ fun ballMain(args: Array<String>) {
         val sz = (100 * scale).toInt(); val img = BufferedImage(sz, sz, BufferedImage.TYPE_INT_ARGB); val g = img.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.color = Color(238, 243, 250); g.fillRect(0, 0, sz, sz); g.scale(scale, scale); y.draw(J2DCanvas(g, emptyList()), 0f); g.dispose()
+        ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
+    }
+}
+
+/**
+ * Лазанье по полоскам. rig-preview - ПАПКА секунды кадры масштаб - climb - - ПИТОМЕЦ ЭКРАН.png
+ * Полоски находятся по картинке экрана; потом тысячи секунд прогоняются без рисования и проверяются.
+ */
+fun climbMain(args: Array<String>) {
+    val out = File(args[1]); out.mkdirs()
+    val seconds = args[2].toFloat(); val fps = args[3].toInt()
+    val bg = ImageIO.read(File(args[10])); val w = bg.width; val h = bg.height
+    val size = w * 0.25f; val gnd = 0.36f * size
+    val px = bg.getRGB(0, 0, w, h, null, 0, w)
+    val t0 = System.nanoTime()
+    val found = com.teamcargo.pomogayka.rig.ScreenFrame.fromPixels(px, w, h, (size * 0.7f).toInt())
+    val bars = found + com.teamcargo.pomogayka.rig.ScreenFrame.edges(0f, 0f, w.toFloat(), h.toFloat())
+    println("полоски: ${found.size} за ${(System.nanoTime() - t0) / 1000000} мс")
+    val stand = floatArrayOf(size * 0.5f, size, w - size * 0.5f, h.toFloat()); val scr = floatArrayOf(0f, 0f, w.toFloat(), h.toFloat())
+    // ---- проверка
+    var maxV = 0f; var ends = 0; var walls = 0; var leaps = 0; var out0 = 0; var off = 0; var longest = 0f; val used = HashSet<com.teamcargo.pomogayka.rig.Bar>()
+    for (seed in 0 until 400) {
+        val r = kotlin.random.Random(seed)
+        var c = com.teamcargo.pomogayka.rig.Climber(stand[0] + r.nextFloat() * (stand[2] - stand[0]), stand[1] + r.nextFloat() * (stand[3] - stand[1]), size, bars, stand, scr, r)
+        var t = 0f; var wasAir = false
+        while (!c.done && t < 300f) {
+            val ox = c.x; val oy = c.y; c.update(1f / 60f); t += 1f / 60f
+            maxV = maxOf(maxV, kotlin.math.hypot(c.x - ox, c.y - oy) * 60f / size)
+            if (c.air && !wasAir) leaps++; wasAir = c.air
+            if (c.x < -1f || c.x > w + 1f || c.y < -1f || c.y > h + 1f) out0++
+            c.onBar?.let { b -> used += b; if (b.vertical) walls++; if (!c.air && kotlin.math.abs((if (b.vertical) c.x else c.y) - b.at) > 2f) off++
+                val p = if (b.vertical) c.y else c.x; if (p < b.from - 2f || p > b.to + 2f) off++ }
+        }
+        if (c.done) ends++; longest = maxOf(longest, t)
+    }
+    println("прогонов 400, закончились сами: $ends, самый долгий: ${longest.toInt()} с, прыжков: $leaps, на стенках: ${walls / 60} с, полосок использовано: ${used.size} из ${bars.size}")
+    println("вне экрана: $out0 кадров, мимо полоски: $off кадров, макс. скорость: ${"%.1f".format(maxV)} ширины/с")
+    // ---- кадры
+    if (seconds <= 0f) return
+    val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(args.getOrElse(9) { "fox" }, null) }
+    val rnd = kotlin.random.Random(args.getOrElse(11) { "3" }.toInt())
+    var c = com.teamcargo.pomogayka.rig.Climber(w * 0.6f, h * 0.9f, size, bars, stand, scr, rnd)
+    val u = size / 400f * com.teamcargo.pomogayka.rig.DrawnFox.SCALE
+    for (i in 0..(seconds * fps).toInt()) {
+        if (c.done) c = com.teamcargo.pomogayka.rig.Climber(c.x, c.y, size, bars, stand, scr, rnd)
+        repeat(60 / fps) {
+            c.update(1f / 60f); c.takeImpulse()?.let { if (it != "land") fox.impulse(it) }
+            fox.heading = c.heading; fox.speed = c.speed / u; fox.crouch = c.crouch; fox.stretch = c.stretch
+            fox.sit = if (c.pose == "sit") 1f else 0f; fox.lie = if (c.pose == "lie") 1f else 0f; fox.expression = c.face; fox.shadow = if (c.air || kotlin.math.abs(c.roll) > 20f) 0f else 1f
+            fox.lookTarget = if (c.lookX.isNaN()) null else floatArrayOf(200f + (c.lookX - c.x) / u, 392f + (c.lookY - c.y) / u)
+            fox.update(1f / 60f)
+        }
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.drawImage(bg, 0, 0, null)
+        if (args.getOrNull(5) == "bars") { g.color = Color(0, 160, 90); g.stroke = java.awt.BasicStroke(3f); for (b in bars) if (b.vertical) g.drawLine(b.at.toInt(), b.from.toInt(), b.at.toInt(), b.to.toInt()) else g.drawLine(b.from.toInt(), b.at.toInt(), b.to.toInt(), b.at.toInt()) }
+        g.translate(c.x.toDouble(), c.y.toDouble()); g.rotate(Math.toRadians(c.roll.toDouble())); g.scale(u.toDouble(), u.toDouble()); g.translate(-200.0, -392.0)
+        fox.draw(J2DCanvas(g, emptyList())); g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
     }
 }

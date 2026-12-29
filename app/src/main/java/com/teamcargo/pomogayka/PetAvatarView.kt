@@ -34,6 +34,9 @@ import kotlin.math.sin
 class PetAvatarView(context: Context, private val pet: String) : View(context) {
     companion object {
         const val HEIGHT_RATIO = 1.35f
+        /** Середина тела над землёй и отступ земли от низа окна, в долях ширины. */
+        const val BODY = 0.36f
+        const val GROUND = 0.10f
         private const val TURN_MS = 460L
     }
 
@@ -68,6 +71,14 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     var hand = 0f
     /** Бабочка: доли ширины окна по горизонтали и над землёй по вертикали; null — нет. */
     var fly: FloatArray? = null
+    /** Лазает по полоскам: поворот тела (градусы), скорость (пикс/с) и куда повёрнут; heading NaN — не лазает. */
+    var roll = 0f
+    var climbHeading = Float.NaN
+    var climbSpeed = 0f
+    var airborne = false
+    /** Сдвиг рисунка внутри окна: окно не может вылезти за экран, а лапы на стенке — у самого края. */
+    var shiftX = 0f
+    var shiftY = 0f
     private val rigCanvas: AndroidRigCanvas? =
         AndroidRigCanvas(resources, petPrefs.getString("fox_coat", null), cartoon).takeIf { it.ready }
     private val rig = FoxRig()
@@ -222,7 +233,14 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (cartoon) { drawCartoon(canvas); postInvalidateOnAnimation(); return }
+        if (cartoon) {
+            drawCartoon(canvas)
+            // спокойно сидит или спит — рисуем реже: меньше греется телефон и меньше поводов закрыть приложение
+            val calm = !drawn.lively && !carried && climbHeading.isNaN() && lift < 0.01f && purr == 0f && hand == 0f && fly == null &&
+                dustStart < 0 && abs(roll) < 0.5f && SystemClock.uptimeMillis() - lastMoveAt > 700
+            if (!calm) postInvalidateOnAnimation() else postInvalidateDelayed(if (frame == "sleep") 60L else 30L)
+            return
+        }
         if (frames.isEmpty()) return
         drawFox(canvas)
         postInvalidateDelayed(when {
@@ -253,17 +271,20 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val unit = w / 400f * DrawnFox.SCALE            // пикселей в единице рига
         val v = kotlin.math.hypot(velX, velY) / unit
         val f = drawn
-        val moving = !carried && v > 28f
+        val driven = !climbHeading.isNaN()
+        val moving = !driven && !carried && v > 28f
         if (moving) { lastMoveAt = now; f.heading = (kotlin.math.atan2(velY, velX) * 180f / PI.toFloat() + 360f) % 360f }
-        f.speed = if (moving && lift < 0.01f) v else pace
+        f.speed = if (driven) climbSpeed / unit else if (moving && lift < 0.01f) v else pace
+        f.shadow = if (airborne || abs(roll) > 20f) 0f else 1f
         val asleep = frame == "sleep"
         val resting = now - lastMoveAt > 420 && lift < 0.01f && !carried
         val toUser = lookView?.get(0)?.isNaN() == true
-        if (!moving) f.heading = if (carried || toUser) 90f else if (!headingTo.isNaN()) headingTo else 90f - facing * 30f   // сидит вполоборота
+        if (driven) f.heading = climbHeading
+        else if (!moving) f.heading = if (carried || toUser) 90f else if (!headingTo.isNaN()) headingTo else 90f - facing * 30f   // сидит вполоборота
         val bow = !moving && !carried && (bowing || frame == "stretch")
         f.sleep = if (asleep) 1f else 0f
         f.lie = if (asleep || (pose == "lie" && !moving && !carried && lift < 0.01f)) 1f else 0f
-        f.sit = if (resting && f.lie == 0f && !bow && pose != "stand") 1f else 0f
+        f.sit = if (driven) (if (pose == "sit") 1f else 0f) else if (resting && f.lie == 0f && !bow && pose != "stand") 1f else 0f
         f.bow = if (bow) 1f else 0f; f.headTurn = if (moving) 0f else headTurn; f.hand = hand
         f.fly = fly?.let { floatArrayOf(200f + (it[0] - 0.5f) * w / unit, 392f - it[1] * w / unit) }
         f.expression = expression ?: rigFrames[frame] ?: "neutral"
@@ -274,6 +295,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         f.lift = lift * w / unit
         mRig.reset()
         mRig.postTranslate(-200f, -392f); mRig.postScale(unit * sx, unit * sy); mRig.postTranslate(w / 2f, ground)
+        if (roll != 0f) mRig.postRotate(roll, w / 2f, ground - w * BODY)
+        mRig.postTranslate(shiftX, shiftY)
         val lv = lookView
         f.lookTarget = when {
             lv == null -> null
