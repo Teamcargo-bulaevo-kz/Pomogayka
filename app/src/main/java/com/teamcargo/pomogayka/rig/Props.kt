@@ -193,7 +193,7 @@ class Attention {
 
     /** "call", "type", "game", "video", "scroll", "read" или пусто. Чтобы не дёргаться, начинается не сразу и кончается с задержкой. */
     fun mode(now: Long): String {
-        val typing = count(keys, now, 5_000) >= 5 || (state == "type" && now - lastKey < 5_000)
+        val typing = count(keys, now, 7_000) >= 4 || (state == "type" && now - lastKey < 5_000)
         val scrolling = count(turns, now, 12_000) >= 3 && count(turns, now, 5_000) >= 1 || (state == "scroll" && now - lastScroll < 10_000)
         state = when {
             callSince != 0L && now - callSince > 1_500 -> "call"

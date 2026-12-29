@@ -120,17 +120,39 @@ internal object Wear {
         }
     }
 
-    /** Наушники: дужка через макушку и две чашки. */
-    fun phones(c: RigCanvas, h: HeadSpace) {
-        fun disc(s: Float, r: Float): FloatArray {
-            val o = FloatArray(40)
-            for (i in 0 until 20) { val t = i * 2f * PI.toFloat() / 20; val p = h.p(cos(t) * r, 4f + sin(t) * r, s); o[i * 2] = p[0]; o[i * 2 + 1] = p[1] }
-            return o
+    /**
+     * Наушники: дужка-лента через макушку и две мягкие чашки. Рисуются в два захода: [back] — то, что за головой
+     * (потом его закроет сама голова), и то, что перед ней.
+     */
+    fun phones(c: RigCanvas, h: HeadSpace, back: Boolean): FloatArray? {
+        val mid = h.near(0f, 0f, 0f); var far: FloatArray? = null
+        // сбоку дужка уходит за голову ровно по её краю; анфас всё лежит почти в одной плоскости — там с запасом, чтобы не мигало
+        val fr = abs(h.near(60f, 0f, 0f) - mid) / 60f; val slack = 16f * fr * fr
+        fun behind(a: Float, b: Float, s: Float): Boolean = h.near(a, b, s) < mid - slack
+        val n = 48; val w0 = 11.5f - 5f * fr * fr      // анфас видна толщина дужки, сбоку — её ширина
+        fun ang(i: Int) = (-86f + 172f * i / n) * PI.toFloat() / 180f
+        fun hidden(i: Int): Boolean { val a = ang(i); return behind(-3f, 4f - 67f * cos(a), 68f * sin(a)) }
+        fun line(on: (Int) -> Boolean, w: Float, col: Int, up: Float = 0f) { val o = ArrayList<Float>()
+            for (i in 0..n + 1) if (i <= n && on(i)) { val a = ang(i); val p = h.p(-3f, 4f - (67f + up) * cos(a), (68f + up) * sin(a)); o += p[0]; o += p[1] } else { if (o.size >= 4) c.strokePolyline(o.toFloatArray(), w, col); o.clear() } }
+        fun layer(k: Int, on: (Int) -> Boolean) = when (k) { 0 -> line(on, w0 + 5.4f, INK); 1 -> line(on, w0, 0xFF6A4BD0.toInt()); else -> line(on, w0 * 0.34f, 0xFF9C80F2.toInt(), 0.8f) }
+        if (back) for (k in 0..2) layer(k) { hidden(it) } else {
+            // дальняя половина видна поверх ушей, пока не скроется за краем макушки
+            var hole: FloatArray? = null
+            if ((0..n).any { hidden(it) }) { val o = h.p(0f, 0f, 0f); val m = 40; val out = FloatArray((m + 6) * 2); val r = 62.5f; val big = 300f; var q = 0
+                fun put(x: Float, y: Float) { out[q++] = o[0] + x; out[q++] = o[1] + y }
+                for (i in 0..m) { val t = i * 2f * PI.toFloat() / m; put(r * sin(t), r * cos(t)) }
+                put(0f, big); put(-big, big); put(-big, -big); put(big, -big); put(big, big); hole = out }
+            for (k in 0..2) { layer(k) { !hidden(it) }
+                hole?.let { c.pushClip(it); layer(k) { i -> abs(ang(i)) < 1.0f && (hidden(i) || (i > 0 && hidden(i - 1)) || (i < n && hidden(i + 1))) }; c.popClip() } }
         }
-        fun cup(q: Float, r: Float, s0: Float, s1: Float) = hull(disc(q * s0, r), disc(q * s1, r))
-        val o = FloatArray(42); for (i in 0..20) { val a = (-88f + i * 8.8f) * PI.toFloat() / 180f; val p = h.p(0f, 4f - 74f * cos(a), 66f * sin(a)); o[i * 2] = p[0]; o[i * 2 + 1] = p[1] }
-        c.strokePolyline(o, 11.5f, INK); c.strokePolyline(o, 7f, 0xFF7C5CE0.toInt())
-        for (q in floatArrayOf(1f, -1f)) if (h.near(0f, 4f, q * 60f) - h.near(0f, 4f, 0f) > -34f) { solid(c, cup(q, 19f, 54f, 66f), 0xFF5A4A66.toInt(), 0xFF3C3046.toInt()); solid(c, cup(q, 15f, 66f, 73f), 0xFFA78BF5.toInt(), 0xFF7C5CE0.toInt(), w = 2.4f) }
+        fun disc(s: Float, r: Float): FloatArray { val o = FloatArray(56); for (i in 0 until 28) { val t = i * 2f * PI.toFloat() / 28; val p = h.p(-3f + cos(t) * r, 6f + sin(t) * r * 1.12f, s); o[i * 2] = p[0]; o[i * 2 + 1] = p[1] }; return o }
+        for (q in floatArrayOf(1f, -1f)) if (behind(0f, 6f, q * 60f) == back) {
+            solid(c, hull(disc(q * 53f, 13f), disc(q * 55f, 16.5f), disc(q * 58f, 18.5f), disc(q * 64f, 18.5f), disc(q * 67f, 16.5f), disc(q * 69f, 13f)), 0xFF6B5A7C.toInt(), 0xFF43364F.toInt(), w = 2.8f)      // мягкий амбушюр
+            solid(c, hull(disc(q * 68f, 15.5f), disc(q * 71f, 15.3f), disc(q * 74f, 13.5f), disc(q * 76.5f, 10.5f), disc(q * 78f, 6f)), 0xFFB9A2FA.toInt(), 0xFF7C5CE0.toInt(), w = 2.2f)      // корпус
+            if (!back && abs(h.near(0f, 6f, q * 73f) - mid) > 34f) { c.fillPolygon(disc(q * 77f, 8f), 0xFF8F72EA.toInt()); c.fillPolygon(disc(q * 78.5f, 4f), 0xFFE4DAFF.toInt()) }
+            if (back) far = wider(hull(disc(q * 54f, 19f), disc(q * 78f, 12f)), 5f)
+        }
+        return far
     }
 
     private fun star(x: Float, y: Float, r: Float) = FloatArray(20) { val a = -PI.toFloat() / 2f + (it / 2) * PI.toFloat() / 5f; val q = if (it / 2 % 2 == 0) r else r * 0.45f; if (it % 2 == 0) x + cos(a) * q else y + sin(a) * q }

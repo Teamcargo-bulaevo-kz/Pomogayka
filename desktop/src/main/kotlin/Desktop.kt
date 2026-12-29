@@ -70,7 +70,7 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) : Toy {
         init { isOpaque = false }
         override fun paintComponent(g0: Graphics) {
             val g = g0 as Graphics2D
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             g.scale(this@Ball.size / 100.0, this@Ball.size / 100.0)
             canvas.g = g; art.draw(canvas, squash)
         }
@@ -142,7 +142,7 @@ class BasketBox {
         init { isOpaque = false }
         override fun paintComponent(g0: Graphics) {
             val g = g0 as Graphics2D
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0)
             canvas.g = g; Basket.empty(canvas, k, h, t)
         }
@@ -242,11 +242,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         override fun paintComponent(g0: Graphics) { drawFox(g0 as Graphics2D) }
     }
 
-    init {
-        val b = screenBounds()
-        fx = (b.maxX - 260).toFloat(); fy = (b.maxY - 20).toFloat()
-        win.contentPane = panel
-        val ma = object : MouseAdapter() {
+    private val hand: MouseAdapter by lazy { object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 if (SwingUtilities.isRightMouseButton(e) || e.isPopupTrigger) { showMenu(e); return }
                 if (scene?.wantsTouch == true) { scene?.touch(); if (LOG) println("касание в сценке"); return }
@@ -254,9 +250,13 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
                 startCarry(e.xOnScreen, e.yOnScreen)
             }
             override fun mouseReleased(e: MouseEvent) { if (e.isPopupTrigger) { showMenu(e); return }; if (carried) endCarry() }
-            override fun mouseDragged(e: MouseEvent) {}
-        }
-        panel.addMouseListener(ma); panel.addMouseMotionListener(ma)
+    } }
+
+    init {
+        val b = screenBounds()
+        fx = (b.maxX - 260).toFloat(); fy = (b.maxY - 20).toFloat()
+        win.contentPane = panel
+        panel.addMouseListener(hand); panel.addMouseMotionListener(hand)
     }
 
     fun setCoat(id: String) {
@@ -293,7 +293,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         if (friend != null && (!opt.on(Feature.FRIEND) || friend?.buddy?.pet != who)) { friend?.remove(); friend = null }
         if (opt.on(Feature.FRIEND) && friend == null && !away && nest == null) {
             var coat = prefs.get(Coat.key(who), null); if (who == pet) coat = Coat.list(who).firstOrNull { it.id != Coat.of(who, coat).id }?.id ?: coat
-            val b = screenBounds(); val a = area(); friend = Friend(who, coat, if (fx > b.centerX) b.x - W * 0.7f else b.maxX.toFloat() + W * 0.7f, fy.coerceIn(a[1], a[3]), { area() }) { tell(it) }
+            val b = screenBounds(); val a = area(); friend = Friend(who, coat, if (fx > b.centerX) b.x - W * 0.7f else b.maxX.toFloat() + W * 0.7f, fy.coerceIn(a[1], a[3]), { area() }, { p, far -> if (!away && nest == null && hypot(p.x - fx, p.y - fy + W * 0.36f) < far) hand else null }) { tell(it) }
             win.toFront(); if (LOG) println("друг пришёл: $who")
         }
         life.dress(rig, System.currentTimeMillis(), act == "own-read")
@@ -867,7 +867,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
     }
 
     private fun drawFox(g: Graphics2D) {
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
         if (roll != 0f) g.rotate(Math.toRadians(roll.toDouble()), W / 2.0, (GROUND - BODY).toDouble())
@@ -881,7 +881,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
 fun renderFox(f: DrawnFox, size: Int): BufferedImage {
     val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
     val g = img.createGraphics()
-    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
     val k = size / 400.0 * DrawnFox.SCALE
     g.translate(size / 2.0, size * 0.90); g.scale(k, k); g.translate(-200.0, -392.0)
     f.draw(VectorCanvas().also { it.g = g }); g.dispose()

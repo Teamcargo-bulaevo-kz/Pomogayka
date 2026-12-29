@@ -73,7 +73,7 @@ class Words {
 }
 
 /** Второй зверёк в своём окне. */
-class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatArray, private val look: (Buddy) -> Unit) {
+class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatArray, private val hand: (Point, Float) -> MouseAdapter?, private val look: (Buddy) -> Unit) {
     val buddy = Buddy(pet, coat, x, y, W.toFloat(), area)
     private val canvas = VectorCanvas()
     private val win = transparentWindow(W, H)
@@ -81,7 +81,7 @@ class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatAr
     private val panel = object : JPanel() {
         init { isOpaque = false }
         override fun paintComponent(g0: Graphics) {
-            val g = g0 as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val g = g0 as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); canvas.g = g; buddy.rig.draw(canvas)
         }
     }
@@ -89,9 +89,10 @@ class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatAr
     init {
         win.contentPane = panel
         val ma = object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) { down = e.locationOnScreen; hold = false }
-            override fun mouseDragged(e: MouseEvent) { val p = e.locationOnScreen; if (!hold && p.distance(down) > 8) { hold = true; buddy.grab() }; if (hold) buddy.drag(p.x.toFloat(), p.y + W * 0.6f) }
-            override fun mouseReleased(e: MouseEvent) { if (hold) buddy.release() else buddy.stroke(); hold = false }
+            private var other: MouseAdapter? = null      // стоит вплотную и закрывает главного: ближе к главному — значит, мышь для него
+            override fun mousePressed(e: MouseEvent) { down = e.locationOnScreen; hold = false; other = hand(down, hypot(down.x - buddy.x, down.y - buddy.y + W * 0.36f)); other?.mousePressed(e) }
+            override fun mouseDragged(e: MouseEvent) { if (other != null) return; val p = e.locationOnScreen; if (!hold && p.distance(down) > 8) { hold = true; buddy.grab() }; if (hold) buddy.drag(p.x.toFloat(), p.y + W * 0.6f) }
+            override fun mouseReleased(e: MouseEvent) { other?.let { it.mouseReleased(e); other = null; return }; if (hold) buddy.release() else buddy.stroke(); hold = false }
             override fun mouseMoved(e: MouseEvent) { path += e.locationOnScreen.distance(last).toFloat().coerceAtMost(60f); last = e.locationOnScreen; if (path > 420f) { path = 0f; buddy.stroke() } }
             override fun mouseExited(e: MouseEvent) { path = 0f }
         }

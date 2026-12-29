@@ -23,6 +23,7 @@ import javax.imageio.ImageIO
 /** Программная отрисовка сеток (на телефоне это делает Canvas.drawBitmapMesh). */
 class J2DCanvas(private val g: Graphics2D, private val layers: List<BufferedImage>, private val imgW: Int = 1, private val imgH: Int = 1) : RigCanvas {
     private val clips = ArrayDeque<Shape?>()
+    init { g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE) }      // линии не прыгают по целым точкам
 
     override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {
         val l = RigData.LAYERS[layer]; val img = layers[layer]
@@ -265,6 +266,12 @@ fun main(args: Array<String>) {
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
     if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
     if (args.getOrNull(6) == "trio") { trioMain(args); return }
+    if (args.getOrNull(6) == "sitting") { sittingMain(args[1], args[9]); return }
+    if (args.getOrNull(6) == "sitbig") { sitBigMain(args[1]); return }
+    if (args.getOrNull(6) == "shape") { shapeMain(); return }
+    if (args.getOrNull(6) == "phonesbig") { phonesMain(args[1], true); return }
+    if (args.getOrNull(6) == "frames") { framesMain(args[1], args[9], args[10].toFloat(), args[11].toInt()); return }
+    if (args.getOrNull(6) == "phones") { phonesMain(args[1]); return }
     if (args.getOrNull(6) == "show") { showMain(args[1]); return }
     if (args.getOrNull(6) == "below") { belowMain(); return }
     if (args.getOrNull(6) == "sounds") { soundsMain(args[1]); return }
@@ -582,6 +589,8 @@ fun scenesMain(args: Array<String>) {
     val rd = mode({ a, t -> if (t % 14000 < 500 && t % 100 == 0L) a.scroll(t) }, 80); check("читает", rd == "read", rd)
     val nw = mode({ a, t -> a.open("news", t); if (t % 20000 < 500 && t % 100 == 0L) a.scroll(t) }, 60); check("новости", nw == "read", nw)
     check("печатает", mode({ a, t -> if (t % 260 == 0L) a.key(t) }, 10) == "type")
+    val slow = com.teamcargo.pomogayka.rig.Attention(); var typedAt = 0L; for (t in 100_000L..112_000L step 20) { if (t % 1_600 == 0L) slow.key(t); if (typedAt == 0L && slow.mode(t) == "type") typedAt = t - 100_000L }
+    check("печатает одним пальцем", typedAt in 1..7_000, typedAt)
     check("музыка", mode({ a, t -> a.music(t % 30000 > 2000, t) }, 40) == "+music"); check("видео", mode({ a, t -> a.video(true, t) }, 8) == "video"); check("звонок", mode({ a, t -> a.call(true, t) }, 5) == "call"); check("игра", mode({ a, t -> a.open("game", t); if (t % 400 == 0L) a.tap(t) }, 6) == "game")
     check("тишина", mode({ _, _ -> }, 60) == "")
     // ---- сценки
@@ -701,4 +710,56 @@ fun showMain(out: String) {
     pipe.close(); ff.waitFor(); val len = (n.toLong() * rate / fps).toInt(); val pcm = ByteArray(len * 2); for (i in 0 until len) { val v = (kotlin.math.tanh(snd[i] * 1.6f) * 30000).toInt(); pcm[i * 2] = v.toByte(); pcm[i * 2 + 1] = (v shr 8).toByte() }
     javax.sound.sampled.AudioSystem.write(javax.sound.sampled.AudioInputStream(pcm.inputStream(), javax.sound.sampled.AudioFormat(rate.toFloat(), 16, 1, true, false), len.toLong()), javax.sound.sampled.AudioFileFormat.Type.WAVE, raw)
     ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-i", tmp.path, "-i", raw.path, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", out).inheritIO().start().waitFor(); tmp.delete(); raw.delete(); println("$out: ${n / fps} с")
+}
+
+/** Как садится и встаёт: строки — ракурсы, столбцы — кадры. rig-preview - ФАЙЛ.png - - - - sitting - - ПИТОМЕЦ */
+fun sittingMain(out: String, pet: String) {
+    val hs = listOf(0f, 30f, 60f, 90f, 135f, 180f, 270f); val n = 16; val c = 200; val img = BufferedImage(n * c, hs.size * c, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
+    for ((r, h) in hs.withIndex()) { val f = DrawnFox(); f.setPet(pet, null); f.heading = h; f.sit = 0f; repeat(80) { f.update(1f / 60f) }
+        for (i in 0 until n) { f.sit = if (i in 1..10) 1f else 0f; val b = g.create(i * c, r * c, c, c) as Graphics2D; b.scale(0.5, 0.5); f.draw(J2DCanvas(b, emptyList())); b.dispose(); repeat(if (i in 7..9) 20 else 5) { f.update(1f / 60f) } } }
+    ImageIO.write(img, "png", File(out))
+}
+
+/** Кадры подряд. rig-preview - ФАЙЛ.png - - - - frames - - ПИТОМЕЦ УГОЛ С_КАДРА */
+fun framesMain(out: String, pet: String, h: Float, from: Int) { val c = 300; val img = BufferedImage(6 * c, c, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, c)
+    val f = DrawnFox(); f.setPet(pet, null); f.shadow = 0f; f.heading = h; f.sit = 0f; repeat(150) { f.update(1f / 60f) }
+    for (i in 0 until from + 6) { f.sit = if (i < 50) 1f else 0f; f.update(1f / 60f); if (i >= from) { val b = g.create((i - from) * c, 0, c, c) as Graphics2D; b.translate(-50.0, -110.0); f.draw(J2DCanvas(b, emptyList())); b.dispose() } }
+    ImageIO.write(img, "png", File(out)) }
+
+/** Крупно: посадка в середине и в конце. rig-preview - ФАЙЛ.png - - - - sitbig */
+fun sitBigMain(out: String) {
+    val hs = listOf(0f, 45f, 90f, 135f, 225f, 270f); val c = 300; val steps = listOf(0, 7, 12, 18, 60); val img = BufferedImage(hs.size * c, 3 * steps.size * c, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
+    for ((r, pet) in listOf("cat", "fox", "dog").withIndex()) for ((k, h) in hs.withIndex()) { val f = DrawnFox(); f.setPet(pet, null); f.heading = h; f.sit = 0f; repeat(80) { f.update(1f / 60f) }; f.sit = 1f; var t = 0
+        for ((q, st) in steps.withIndex()) { while (t < st) { f.update(1f / 60f); t++ }; val b = g.create(k * c, (r * steps.size + q) * c, c, c) as Graphics2D; b.scale(0.95, 0.95); b.translate(-42.0, -108.0); f.draw(J2DCanvas(b, emptyList())); b.dispose() } }
+    ImageIO.write(img, "png", File(out))
+}
+
+/** Наушники: каждый питомец с разных сторон. */
+fun phonesMain(out: String, big: Boolean = false) {
+    val hs = if (big) listOf(0f, 30f, 60f, 75f, 90f, 240f) else (0 until 12).map { it * 30f }; val c = if (big) 340 else 260; val img = BufferedImage(hs.size * c, 4 * c, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
+    for ((r, q) in listOf("fox" to 1f, "cat" to 1f, "dog" to 1f, "cat" to 0f).withIndex()) for ((k, h) in hs.withIndex()) { val f = DrawnFox(); f.setPet(q.first, null); f.grow = q.second; f.phones = true; f.heading = h; f.sit = 1f; repeat(90) { f.update(1f / 60f) }; val b = g.create(k * c, r * c, c, c) as Graphics2D; if (big) { b.scale(1.7, 1.7); b.translate(-100.0, -140.0) } else { b.scale(0.9, 0.9); b.translate(-56.0, -140.0) }; f.draw(J2DCanvas(b, emptyList())); b.dispose() }
+    ImageIO.write(img, "png", File(out))
+}
+
+/**
+ * Не скачет ли форма. Рывок — насколько площадь силуэта сорвалась с плавного хода между соседними кадрами
+ * (просто быстрое движение рывком не считается); полнота — ширина туловища; хвост не считается, он часто уходит за голову. rig-preview - x - - - - shape
+ */
+fun shapeMain() {
+    val out = listOf("fox" to 1f, "cat" to 1f, "dog" to 1f, "cat" to 0f).parallelStream().map { (pet, grow) ->
+        fun shot(f: DrawnFox): IntArray { val im = BufferedImage(400, 460, BufferedImage.TYPE_INT_ARGB); val g = im.createGraphics(); f.draw(J2DCanvas(g, emptyList())); g.dispose(); return (im.raster.dataBuffer as java.awt.image.DataBufferInt).data }
+        fun area(f: DrawnFox) = shot(f).count { it ushr 24 > 200 }.toFloat()
+        fun wide(f: DrawnFox): Int { val px = shot(f); return (330..372).maxOf { y -> var l = 0; var r = 0; while (px[y * 400 + 199 - l] ushr 24 > 200) l++; while (px[y * 400 + 200 + r] ushr 24 > 200) r++; 2 * minOf(l, r) } }
+        fun rig(h: Float, sit: Float) = DrawnFox().apply { setPet(pet, null); this.grow = grow; noTail = true; shadow = 0f; heading = h; this.sit = sit; repeat(150) { update(1f / 60f) } }
+        class Track { var worst = 0f; var at = ""; var a = -1f; var b = -1f
+            fun next(v: Float, name: String) { if (b > 0f) { val j = kotlin.math.abs(v - 2f * a + b) / a; if (j > worst) { worst = j; at = name } }; b = a; a = v } }
+        val sits = Track(); for (h in listOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f)) { val f = rig(h, 0f); sits.a = -1f; sits.b = -1f
+            for (i in 0 until 100) { f.sit = if (i < 50) 1f else 0f; f.update(1f / 60f); sits.next(area(f), "${h.toInt()}°, кадр $i") } }
+        val turn = Track(); for (sit in listOf(0f, 1f)) { val f = rig(0f, sit); turn.a = -1f; turn.b = -1f; for (i in 1..240) { f.heading = i * 1.5f; f.update(1f / 60f); turn.next(area(f), "${(i * 1.5f).toInt()}° ${if (sit > 0f) "сидя" else "стоя"}") } }
+        val w = listOf(90f, 270f).map { h -> wide(rig(h, 0f)) to wide(rig(h, 1f)) }
+        val ok = sits.worst < 0.015f && turn.worst < 0.015f && w.all { it.second < it.first * 1.45f }
+        "%s %s%s: рывок при посадке %.2f%% (%s), при повороте %.2f%% (%s); ширина тела стоя → сидя: спереди %d → %d, сзади %d → %d".format(if (ok) "OK   " else "ПЛОХО", pet, if (grow < 1f) " малыш" else "", sits.worst * 100, sits.at, turn.worst * 100, turn.at, w[0].first, w[0].second, w[1].first, w[1].second)
+    }.toList()
+    out.forEach { println(it) }; val bad = out.count { it.startsWith("ПЛОХО") }
+    println(if (bad == 0) "ИТОГ: форма не скачет" else "ИТОГ: ПЛОХО $bad")
 }

@@ -224,7 +224,7 @@ def part_scenes():
     def poke(): p = pet(); x, y = press(p, None); sh(f'input tap {x} {y}')
     scene('FEED', 'food', 12); time.sleep(5); scene('BATH', 'bath', 9, act=lambda: sh('input swipe {0} {1} {2} {1} 500'.format(*(lambda c: (c[0]-60, c[1], c[0]+60))(press(pet(), None))))); time.sleep(8)
     scene('TAIL', 'tail', 5); time.sleep(6); scene('HIDE', 'hide', 24, 8, poke); time.sleep(25)
-    scene('FETCH', 'fetch', 7, 5); cmd('BALL_OFF'); time.sleep(4); scene('BED', 'bed', 12); check('уложенный спит', True); poke(); time.sleep(9)
+    scene('FETCH', 'fetch', 7, 5); cmd('BALL_OFF'); time.sleep(4); scene('BED', 'bed', 12); k = journal().count('касание в сценке'); poke(); time.sleep(1); check('спящего можно разбудить, хоть друг и прижался', journal().count('касание в сценке') > k); time.sleep(8)
     scene('dumpsys battery set ac 1; dumpsys battery set status 2', 'charge', 6, 2); time.sleep(9)
     scene('dumpsys battery set ac 0; dumpsys battery set status 3; dumpsys battery set level 12', 'battery', 9, 2); time.sleep(14); pull(r, 'scenes')
     # потрясли — обиделся; погладили — простил

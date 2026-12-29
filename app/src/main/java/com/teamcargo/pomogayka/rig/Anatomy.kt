@@ -22,6 +22,7 @@ internal class Build(
     val blade: Float,                                       // как заметно ходят лопатки
     val nod: Float                                          // кивает ли головой в такт шагу
 ) {
+    val barrel = chestR * 0.26f                             // насколько корпус шире, чем кажется сбоку
     companion object {
         private val FOX = Build(0.77f, 28f, 22f, 25f, 82f, 84f, 40f, 36f, 42f, 13f, 35f, 38f, 28f, 0.86f, 10.5f, 5f, 0.75f, 0.35f, 0.5f)
         private val CAT = Build(0.75f, 26f, 25f, 28f, 71f, 77f, 43f, 32f, 38f, 11f, 34f, 36f, 26f, 0.92f, 10.5f, 6f, 1.25f, 1f, 0.15f)

@@ -164,7 +164,10 @@ class FloatingAssistantService : Service() {
             if (who == mine) coat = Coat.list(who).firstOrNull { it.id != Coat.of(mine, coat).id }?.id ?: coat
             val area = b.walkArea(); val left = b.groundX > area[2] / 2f
             friend = BuddyWindow(this, windowManager, who, coat, petW, petH, petH - PetAvatarView.GROUND * petW, if (left) -petW * 0.7f else resources.displayMetrics.widthPixels + petW * 0.7f, b.groundY.coerceIn(area[1], area[3]),
-                area = { b.walkArea() }, look = { b.tell(it) }, onFrame = { dt, art -> friendVoice?.update(dt, art) ?: art.noises.clear() })
+                area = { b.walkArea() }, look = { b.tell(it) }, onFrame = { dt, art -> friendVoice?.update(dt, art) ?: art.noises.clear() },
+                hand = { e, far -> val v = bubble; val at = IntArray(2); v?.getLocationOnScreen(at)
+                    if (v == null || b.inBasket || hypot(e.rawX - at[0] - petW / 2f, e.rawY - at[1] - petH + petW * 0.5f) >= far) null
+                    else { ev -> if (ev.actionMasked == MotionEvent.ACTION_UP) lastInteraction = System.currentTimeMillis(); b.onTouch(ev) } })
             android.util.Log.i("Pomogayka", "друг пришёл: $who")
         }
         everySecond()

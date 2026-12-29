@@ -57,7 +57,9 @@ class Speaker(ctx: Context) {
 class BuddyWindow(ctx: Context, private val wm: WindowManager, pet: String, coat: String?, private val w: Int, private val h: Int,
                   private val foot: Float, startX: Float, startY: Float, private val area: () -> FloatArray,
                   /** Перед каждым кадром: рассказать, что делает главный. */
-                  private val look: (Buddy) -> Unit, private val onFrame: (Float, DrawnFox) -> Unit) : Choreographer.FrameCallback {
+                  private val look: (Buddy) -> Unit, private val onFrame: (Float, DrawnFox) -> Unit,
+                  /** Друг стоит вплотную и окном закрывает главного: если палец ближе к главному (до друга [Float] точек), касание — ему. */
+                  private val hand: (MotionEvent, Float) -> ((MotionEvent) -> Unit)? = { _, _ -> null }) : Choreographer.FrameCallback {
     val buddy = Buddy(pet, coat, startX, startY, w.toFloat(), area)
     private val dm = ctx.resources.displayMetrics
     private val rc = AndroidRigCanvas(ctx.resources, null, true)
@@ -76,7 +78,10 @@ class BuddyWindow(ctx: Context, private val wm: WindowManager, pet: String, coat
     // ---- касания: погладить или взять и перенести
     private var downT = 0L; private var downX = 0f; private var downY = 0f; private var fx = 0f; private var fy = 0f; private var touching = false; private var carrying = false; private var path = 0f
     private val slop = 10 * dm.density
+    private var other: ((MotionEvent) -> Unit)? = null
     private fun onTouch(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { val at = IntArray(2); view.getLocationOnScreen(at); other = hand(e, hypot(e.rawX - at[0] - w / 2f - shiftX, e.rawY - at[1] - foot - shiftY + w * 0.36f)) }
+        other?.let { it(e); return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { touching = true; carrying = false; path = 0f; downT = e.eventTime; downX = e.rawX; downY = e.rawY; fx = downX; fy = downY }
             MotionEvent.ACTION_MOVE -> { path += hypot(e.rawX - fx, e.rawY - fy); fx = e.rawX; fy = e.rawY
