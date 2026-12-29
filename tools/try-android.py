@@ -50,8 +50,11 @@ def part_app():
         check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
     shot('04_app_down')
 
-def show(where='android.settings.SETTINGS'):
-    sh(f'am start-foreground-service -n {SVC}'); time.sleep(3); sh(f'am start -a {where}'); time.sleep(4)
+def show(where='am start -a android.intent.action.DIAL'):
+    # не «Настройки»: там Android сам прячет накладки, и касания до питомца не доходят
+    sh(f'am start-foreground-service -n {SVC}'); time.sleep(3); sh(where); time.sleep(5)
+
+def journal(): return sh('logcat -d -s Pomogayka:I')
 
 def part_climb():
     sh(f'settings put secure enabled_accessibility_services {PKG}/.ScreenLinesService; settings put secure accessibility_enabled 1')
@@ -61,7 +64,7 @@ def part_climb():
     check('лазает: меняет место', len(pos) > 4, sorted(p for p in pos if p)); pull(r, 'climb')
 
 def part_play():
-    show(); r = rec('play', 60); time.sleep(1)
+    show('input keyevent KEYCODE_HOME'); r = rec('play', 60); time.sleep(1)
     cmd('PET'); time.sleep(2.5); shot('20_pet'); time.sleep(4)
     for _ in range(20):      # дождаться, пока сидит на месте
         p = pet(); time.sleep(.5)
@@ -71,6 +74,7 @@ def part_play():
     sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); way = []
     while time.time() - t0 < 3: way.append(round(away(pet()), 1))
     shot('21_shoved'); say('  как понял:', sh('logcat -d -s Pomogayka:I | tail -3'))
+    check('понял, что отодвинули', 'жест: отодвинули' in journal())
     check('отодвинули — ушёл', way[-1] > 0.8, f'ширин от места: {way}')
     near = 9
     while time.time() - t0 < 5: near = min(near, away(pet())); time.sleep(.3)
@@ -78,13 +82,13 @@ def part_play():
     # погладить пальцем: туда-сюда, не сдвигается
     p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; ev = f'input motionevent DOWN {cx} {cy}; ' + ''.join(f'input motionevent MOVE {cx + d} {cy}; ' for d in (40, -40) * 4)
     sh(ev); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
-    check('гладят — стоит на месте', abs(g[0]-p[0]) + abs(g[1]-p[1]) < 30, f'{p} → {g}'); time.sleep(1)
+    check('понял, что гладят', 'жест: гладят' in journal()); check('гладят — стоит на месте', abs(g[0]-p[0]) + abs(g[1]-p[1]) < 30, f'{p} → {g}'); time.sleep(1)
     cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > 1, frames()); time.sleep(8); shot('23_ball')
     cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
     pull(r, 'play')
 
 def part_alone():
-    show(); r = rec('alone', 75); pos = []
+    show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []
     for i in range(20): time.sleep(3); pos.append(pet()); i % 2 or shot(f'30_alone_{i:02d}')
     check('сам себя занимает', len(set(pos)) > 4, f'разных мест {len(set(pos))} за минуту'); pull(r, 'alone')
     say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
