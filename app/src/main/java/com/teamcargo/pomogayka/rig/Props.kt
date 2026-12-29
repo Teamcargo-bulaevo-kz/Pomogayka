@@ -171,12 +171,12 @@ class Attention {
         if (now - lastScroll > 450 || now - (turns.lastOrNull() ?: 0L) > 1_500) { if (now - (turns.lastOrNull() ?: 0L) > 1_900) pageCount++; add(turns, now) }
         lastScroll = now; val l = scrolls.lastOrNull(); if (l != null && now - l < 260) return; add(scrolls, now); scrollCount++
     }
-    /** Коснулись где-то на экране, неизвестно зачем: частые касания подряд — печатает, размеренные — листает. */
-    fun tap(now: Long) { add(taps, now); if (count(taps, now, 3_500) >= 8) key(now) else if (count(taps, now, 14_000) >= 5) scroll(now) }
+    /** Коснулись где-то на экране, неизвестно зачем: частые касания подряд — печатает, размеренные — листает. В игре это просто игра. */
+    fun tap(now: Long) { if (app == "game") return; add(taps, now); if (count(taps, now, 3_500) >= 8) key(now) else if (count(taps, now, 14_000) >= 5) scroll(now) }
     fun video(on: Boolean, now: Long) { if (!on) videoSince = 0L else if (videoSince == 0L) videoSince = now }
     fun music(on: Boolean, now: Long) { if (on) { if (musicSince == 0L) musicSince = now; musicEnd = now } else if (now - musicEnd > 4_000) musicSince = 0L }
     fun call(on: Boolean, now: Long) { if (!on) callSince = 0L else if (callSince == 0L) callSince = now }
-    fun open(kind: String, now: Long) { if (kind != app) { app = kind; appSince = now } }
+    fun open(kind: String, now: Long) { if (kind != app) { app = kind; appSince = now; if (kind == "game") { taps.clear(); keys.clear() } } }
 
     /** Играет музыка (пауза между песнями не считается). Может идти вместе с любым занятием. */
     fun musicOn(now: Long) = musicSince != 0L && now - musicSince > 3_000

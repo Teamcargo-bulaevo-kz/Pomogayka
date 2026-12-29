@@ -40,7 +40,8 @@ class Watcher(private val att: Attention) {
     @Volatile var mine = 0L
 
     fun poll(now: Long) {
-        try { input(now) } catch (_: Throwable) {}
+        // в игре клавиши — это бег и прыжки, а не печать
+        if (!game) try { input(now) } catch (_: Throwable) {}
         if (now - askedAt > 2_000 && !busy) { askedAt = now; busy = true
             Thread { try { look() } catch (_: Throwable) {} finally { busy = false } }.apply { isDaemon = true; start() } }
         att.video(video, now); att.music(music && !video && now - mine > 2_500, now); att.open(if (game) "game" else "", now)

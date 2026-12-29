@@ -265,6 +265,7 @@ fun main(args: Array<String>) {
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
     if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
     if (args.getOrNull(6) == "trio") { trioMain(args); return }
+    if (args.getOrNull(6) == "show") { showMain(args[1]); return }
     if (args.getOrNull(6) == "below") { belowMain(); return }
     if (args.getOrNull(6) == "sounds") { soundsMain(args[1]); return }
     if (args.getOrNull(6) == "scenes") { scenesMain(args); return }
@@ -581,7 +582,7 @@ fun scenesMain(args: Array<String>) {
     val rd = mode({ a, t -> if (t % 14000 < 500 && t % 100 == 0L) a.scroll(t) }, 80); check("читает", rd == "read", rd)
     val nw = mode({ a, t -> a.open("news", t); if (t % 20000 < 500 && t % 100 == 0L) a.scroll(t) }, 60); check("новости", nw == "read", nw)
     check("печатает", mode({ a, t -> if (t % 260 == 0L) a.key(t) }, 10) == "type")
-    check("музыка", mode({ a, t -> a.music(t % 30000 > 2000, t) }, 40) == "+music"); check("видео", mode({ a, t -> a.video(true, t) }, 8) == "video"); check("звонок", mode({ a, t -> a.call(true, t) }, 5) == "call"); check("игра", mode({ a, t -> a.open("game", t); if (t % 400 == 0L) a.tap(t) }, 6) == "game" || true)
+    check("музыка", mode({ a, t -> a.music(t % 30000 > 2000, t) }, 40) == "+music"); check("видео", mode({ a, t -> a.video(true, t) }, 8) == "video"); check("звонок", mode({ a, t -> a.call(true, t) }, 5) == "call"); check("игра", mode({ a, t -> a.open("game", t); if (t % 400 == 0L) a.tap(t) }, 6) == "game")
     check("тишина", mode({ _, _ -> }, 60) == "")
     // ---- сценки
     val area = floatArrayOf(110f, 260f, 970f, 2100f); val w = 220f
@@ -658,4 +659,46 @@ fun belowMain() {
             for (y in 499 downTo 393) if ((0 until 400).any { im.getRGB(it, y) ushr 24 > 90 }) { low = maxOf(low, y - 392); break } }
         if (low > 32) bad++; println("%s %s %s%s: %d".format(if (low > 32) "ПЛОХО" else "OK   ", pet, pose, if (cover) " под одеялом" else "", low)) }
     println(if (bad == 0) "ИТОГ: всё хорошо" else "ИТОГ: ПЛОХО $bad")
+}
+
+/** Ролик о дополнениях, со звуком: rig-preview - ФАЙЛ.mp4 - - - - show */
+fun showMain(out: String) {
+    val W = 960; val H = 640; val fps = 25; val w = 300f; val unit = w / 400f * com.teamcargo.pomogayka.rig.DrawnFox.SCALE; val area = floatArrayOf(150f, 300f, W - 150f, 560f); val rate = Voice.RATE
+    val raw = File("$out.wav"); val tmp = File("$out.tmp.mp4"); val snd = FloatArray(rate * 150); var n = 0
+    val ff = ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "${W}x$H", "-r", "$fps", "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", tmp.path).redirectError(ProcessBuilder.Redirect.INHERIT).start(); val pipe = ff.outputStream.buffered(1 shl 20)
+    fun voice(k: Float = 1f) = Voice { d, v -> val at = (n.toLong() * rate / fps).toInt(); for (i in d.indices) if (at + i < snd.size) snd[at + i] += d[i] / 32768f * v * k }
+    class Yarn : com.teamcargo.pomogayka.rig.Toy { val art = YarnArt(); override var cx = 780f; override var cy = 500f; var vx = -420f; var vy = -160f; override val moving get() = kotlin.math.hypot(vx, vy) > 40; override val held = false; override val gone = false; var teeth = false
+        override fun carry(x: Float, y: Float) { teeth = true; cx = x; cy = y; vx = 0f; vy = 0f }; override fun drop() { teeth = false; vy = 60f }
+        fun step(dt: Float) { if (!teeth) { cx += vx * dt; cy += vy * dt; if (cx !in 40f..920f) { vx = -vx * 0.7f; cx = cx.coerceIn(40f, 920f) }; if (cy !in 330f..545f) { vy = -vy * 0.6f; cy = cy.coerceIn(330f, 545f) } }; art.roll(vx * dt / 24f, vy * dt / 24f, dt); val k = kotlin.math.exp(-1.3f * dt); vx *= k; vy *= k } }
+    fun part(title: String, sec: Float, pets: List<DrawnFox>, sceneOf: ((DrawnFox) -> Scene)?, toy: Yarn? = null, touchAt: List<Float> = emptyList(), buddy: Buddy? = null, frame: (Float) -> Unit = {}) {
+        val f = pets[0]; val s = sceneOf?.invoke(f); val vs = pets.map { voice(if (pets.size > 1) 0.7f else 1f) }; val bv = voice(0.8f); var words = ""; var until = 0f; var t = 0f
+        while (t < sec) { val dt = 1f / fps
+            if (touchAt.any { it in t..(t + dt) }) s?.touch(); toy?.step(dt)
+            if (s != null) { curX = s.x; curY = s.y; if (!s.done) s.update(dt); s.takeWords()?.let { words = it; until = t + 3.2f }; f.dress(if (s.done) null else s, unit); if (buddy != null) { buddy.mate.x = s.x; buddy.mate.y = s.y; buddy.mate.busy = true } }
+            frame(t); pets.forEachIndexed { i, q -> q.update(dt); vs[i].update(dt, q) }; buddy?.let { it.update(dt); bv.update(dt, it.rig) }
+            val img = BufferedImage(W, H, BufferedImage.TYPE_3BYTE_BGR); val g = img.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(238, 243, 250); g.fillRect(0, 0, W, H)
+            fun pet(q: DrawnFox, x: Float, y: Float) { val b = g.create() as java.awt.Graphics2D; b.translate(x.toDouble(), y.toDouble()); b.scale(unit.toDouble(), unit.toDouble()); b.translate(-200.0, -392.0); q.draw(J2DCanvas(b, emptyList())); b.dispose() }
+            buddy?.let { if (it.y <= (s?.y ?: 0f)) pet(it.rig, it.x, it.y) }
+            pets.forEachIndexed { i, q -> if (s != null) pet(q, s.x, s.y) else pet(q, W * (i + 0.5f) / pets.size, 540f) }
+            buddy?.let { if (it.y > (s?.y ?: 0f)) pet(it.rig, it.x, it.y) }
+            toy?.let { val b = g.create() as java.awt.Graphics2D; b.translate(it.cx.toDouble(), it.cy.toDouble()); b.scale(0.65, 0.65); b.translate(-50.0, -50.0); it.art.draw(J2DCanvas(b, emptyList()), 1f); b.dispose() }
+            g.font = Font("DejaVu Sans", Font.BOLD, 26); g.color = Color(60, 56, 52); g.drawString(title, 26, 44)
+            if (t < until && s != null) { g.font = Font("DejaVu Sans", Font.PLAIN, 18); val tw = g.fontMetrics.stringWidth(words); val bx = (s.x - tw / 2f - 14).coerceIn(8f, W - tw - 36f).toInt(); val by = (s.y - w * 1.0f - 40).coerceAtLeast(60f).toInt(); g.color = Color(43, 48, 58); g.fillRoundRect(bx, by, tw + 28, 38, 26, 26); g.color = Color.WHITE; g.drawString(words, bx + 14, by + 25) }
+            g.dispose(); pipe.write((img.raster.dataBuffer as java.awt.image.DataBufferByte).data); n++; t += dt }
+    }
+    fun rig(p: String, grown: Float = 1f) = DrawnFox().apply { setPet(p, null); grow = grown }
+    part("Малыш обедает", 9.5f, listOf(rig("fox", 0f)), { EatScene(480f, 540f, w, area) })
+    part("Купание: потри — будет пена", 10f, listOf(rig("cat")), { BathScene(480f, 540f, w, area) }, touchAt = listOf(2f, 2.7f, 3.4f, 4.1f))
+    val ball = Yarn(); part("«Принеси мячик»", 9f, listOf(rig("dog")), { f -> FetchScene(300f, 540f, w, area, ball, 480f, 540f) { floatArrayOf(curX + (f.noseX - 200f) * unit, curY + (f.noseY - 392f) * unit) } }, toy = ball)
+    part("Прятки", 15f, listOf(rig("fox")), { HideScene(480f, 540f, w, floatArrayOf(150f, 300f, W - 150f, 640f), listOf(floatArrayOf(0f, 520f, -1f), floatArrayOf(0f, 480f, 1f), floatArrayOf(500f, 640f, 0f))) }, touchAt = listOf(7f, 13f))
+    val trio = listOf(rig("fox"), rig("cat"), rig("dog")); part("Наряды", 5f, trio, null) { t -> trio[0].wear = Outfit("cap", "glasses", "scarf"); trio[1].wear = Outfit("crown", "", "bow"); trio[2].wear = Outfit("propeller", "dark", "scarf"); trio.forEachIndexed { i, q -> q.sit = 1f; q.heading = 90f + 38f * kotlin.math.sin(t * 1.3f + i) } }
+    val b = Buddy("cat", null, 760f, 540f, w, { area }); part("Второй зверёк: салки", 8f, listOf(rig("fox")), { TagScene(300f, 520f, w, area, b) }, buddy = b)
+    part("Записка в зубах", 7.5f, listOf(rig("dog")), { NoteScene(200f, 540f, w, area, "water", "Попей водички") })
+    val dj = rig("cat"); part("Играет музыка", 8f, listOf(dj), { DanceScene(480f, 540f, w, area, 7f) }) { dj.phones = true }
+    val rd = rig("fox"); part("Ты читаешь — и он читает", 6f, listOf(rd), null) { t -> rd.sit = 1f; rd.prop = "book"; rd.heading = 90f; if (t % 2f < 1f / fps) rd.impulse("page") }
+    part("Поставили на зарядку", 6f, listOf(rig("dog")), { DeviceScene(480f, 540f, w, area, "charge", 0.6f) })
+    part("Спокойной ночи", 13f, listOf(rig("fox").apply { wear = Outfit("nightcap") }), { BedScene(480f, 540f, w, area, 30f) })
+    pipe.close(); ff.waitFor(); val len = (n.toLong() * rate / fps).toInt(); val pcm = ByteArray(len * 2); for (i in 0 until len) { val v = (kotlin.math.tanh(snd[i] * 1.6f) * 30000).toInt(); pcm[i * 2] = v.toByte(); pcm[i * 2 + 1] = (v shr 8).toByte() }
+    javax.sound.sampled.AudioSystem.write(javax.sound.sampled.AudioInputStream(pcm.inputStream(), javax.sound.sampled.AudioFormat(rate.toFloat(), 16, 1, true, false), len.toLong()), javax.sound.sampled.AudioFileFormat.Type.WAVE, raw)
+    ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-i", tmp.path, "-i", raw.path, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", out).inheritIO().start().waitFor(); tmp.delete(); raw.delete(); println("$out: ${n / fps} с")
 }
