@@ -347,6 +347,8 @@ fun drawnMain(args: Array<String>) {
     val seconds = args[2].toFloat(); val fps = args[3].toInt(); val scale = args[4].toDouble()
     val only = args.getOrNull(5)?.takeIf { it != "-" }?.split(",")?.map { it.toFloat() }
     val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(args.getOrElse(9) { "fox" }, args.getOrNull(8)) }
+    var show: com.teamcargo.pomogayka.rig.NestShow? = null
+    val up = if (args.getOrElse(7) { "" }.contains("+call")) (120 * scale).toInt() else 0      // место для прыжка
     for (i in 0..(seconds * fps).toInt()) {
         val t = i.toFloat() / fps
         val nap = args.getOrNull(7)?.takeIf { it.startsWith("nap:") }?.substring(4)?.split(",")
@@ -354,25 +356,30 @@ fun drawnMain(args: Array<String>) {
             val n = nap[(t / 12f).toInt() % nap.size]
             if (n.startsWith("+")) {   // корзинка и игрушки
                 val q = t % 12f; val now = q < 1f / fps
-                fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (n != "+basket") fox.boxOn(false); fox.away = 0f; fox.prop = ""; fox.expression = "neutral"
+                fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (n != "+basket" && n != "+call") fox.boxOn(false); if (n != "+call") fox.away = 0f; fox.prop = ""; fox.expression = "neutral"
                 when (n) {
                     "+basket" -> { if (now) { fox.boxOn(true); fox.boxThud() }; fox.basket = 1f; fox.expression = if (q < 2f) "happy" else "neutral"; if (q > 4f) { fox.sleep = 1f; fox.lie = 1f }; if (q > 11f) fox.away = 1f }
+                    "+call" -> {   // позвали: корзинка появилась, он проснулся и выпрыгнул
+                        if (now) { show = com.teamcargo.pomogayka.rig.NestShow(true, 0f, 0f, 0f, 0f, 330f); fox.hideNow() }
+                        show?.let { s -> s.update(1f / fps); fox.boxOn(s.inside); fox.away = if (s.gone) 1f else 0f; fox.sleep = if (s.sleep) 1f else 0f; fox.lie = fox.sleep; fox.sit = 1f - fox.lie
+                            fox.lift = if (s.done) 0f else s.lift * 333f; fox.crouch = s.crouch; fox.expression = if (s.done) "happy" else s.face; s.takeImpulse()?.let { if (it != "land" && it != "thud") fox.impulse(it) else fox.impulse("wave") } }
+                    }
                     "+popcorn" -> { fox.prop = "popcorn"; fox.heading = 328f; if (((q * 0.5f).toInt() != ((q - 1f / fps) * 0.5f).toInt())) fox.impulse("munch") }
                     "+keys" -> { fox.prop = "keys"; fox.heading = 90f; fox.expression = if (q > 5f) "excited" else "curious"; if (q in 1f..10f && (q * 7f).toInt() != ((q - 1f / fps) * 7f).toInt()) fox.impulse("key") }
                 }
                 if (n != "+popcorn") fox.heading = 90f
-            } else if (n.startsWith("!")) { fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (t % 12f < 1f / fps) fox.impulse(n.substring(1)) }
+            } else if (n.startsWith("!")) { fox.prop = ""; fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (t % 12f < 1f / fps) fox.impulse(n.substring(1)) }
             else { fox.sit = 1f; fox.lie = 1f; fox.sleep = if (t % 12f < 0.4f) 0f else 1f; fox.napPose = n }
             n } else drawn(fox, t, t - 1f / fps)
         repeat(4) { fox.update(0.25f / fps) }
         if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
         val sz = (400 * scale).toInt()
-        val img = BufferedImage(sz, sz + 24, BufferedImage.TYPE_INT_ARGB)
+        val img = BufferedImage(sz, sz + 24 + up, BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
-        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, 13); g.drawString(label, 6, sz + 16)
-        g.scale(scale, scale); g.translate(200.0, 384.0); g.scale(1.2, 1.2); g.translate(-200.0, -392.0)
+        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, 13); if (up == 0) g.drawString(label, 6, sz + 16)
+        g.translate(0, up); g.scale(scale, scale); g.translate(200.0, 384.0); g.scale(1.2, 1.2); g.translate(-200.0, -392.0)
         fox.draw(J2DCanvas(g, emptyList()))
         g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
