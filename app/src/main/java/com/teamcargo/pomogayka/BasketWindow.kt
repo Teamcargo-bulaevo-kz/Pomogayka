@@ -27,6 +27,7 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
     private val rc = AndroidRigCanvas(ctx.resources, null, true)
     private val view = object : View(ctx) {
         override fun onDraw(c: Canvas) {
+            if (!drawn) { drawn = true; android.util.Log.i("Pomogayka", "корзинка: нарисована через ${android.os.SystemClock.uptimeMillis() - shownAt} мс") }
             val u = width / 400f * DrawnFox.SCALE
             c.save(); c.translate(width / 2f, height - width * PetAvatarView.GROUND); c.scale(u, u); c.translate(-200f, -392f)
             rc.canvas = c; Basket.empty(rc, k, heat, t); rc.canvas = null
@@ -41,26 +42,33 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
 
     init {
         if (Build.VERSION.SDK_INT >= 29) view.isForceDarkAllowed = false
-        view.visibility = View.GONE
-        try { wm.addView(view, params) } catch (_: Exception) {}
     }
 
     fun place(nx: Float, ny: Float) {
         x = nx; y = ny; params.x = nx.toInt(); params.y = ny.toInt()
-        try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+        if (added) try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
     }
+
+    // Окно создаётся, только когда корзинка нужна: заранее добавленное спрятанное окно в первый раз не показывалось
+    private var added = false; private var shownAt = 0L; private var drawn = true
+    private fun attach() {
+        if (added) return
+        shownAt = android.os.SystemClock.uptimeMillis(); drawn = false
+        try { wm.addView(view, params); added = true } catch (e: Exception) { android.util.Log.w("Pomogayka", "корзинка: окно не создалось: $e") }
+    }
+    private fun detach() { if (!added) return; added = false; try { wm.removeView(view) } catch (_: Exception) {} }
 
     /** Появиться; [now] — сразу целиком: питомец только что был внутри. */
     fun show(now: Boolean = false) {
         shown = true
         if (now) { k = 1f; v = 0f; heat = 0f }
-        view.visibility = View.VISIBLE; view.invalidate(); tick()
+        attach(); view.invalidate(); tick()
     }
     fun hide(now: Boolean = false) {
         shown = false; hot = false
-        if (now) { k = 0f; v = 0f; view.visibility = View.GONE } else tick()
+        if (now) { k = 0f; v = 0f; detach() } else tick()
     }
-    fun remove() { ticking = false; Choreographer.getInstance().removeFrameCallback(this); try { wm.removeView(view) } catch (_: Exception) {} }
+    fun remove() { ticking = false; Choreographer.getInstance().removeFrameCallback(this); detach() }
 
     private fun tick() { if (!ticking) { ticking = true; lastNs = 0L; Choreographer.getInstance().postFrameCallback(this) } }
 
@@ -69,7 +77,7 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
         val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1e9f).coerceIn(0f, 0.04f); lastNs = ns
         t += dt; v += (((if (shown) 1f else 0f) - k) * 260f - v * 19f) * dt; k = (k + v * dt).coerceAtLeast(0f)
         heat += ((if (hot) 1f else 0f) - heat) * (dt * 12f).coerceAtMost(1f)
-        if (!shown && k < 0.03f) { ticking = false; view.visibility = View.GONE; return }
+        if (!shown && k < 0.03f) { ticking = false; detach(); return }
         view.invalidate()
         // встала и никого не ждёт — больше не перерисовываем
         if (shown && !hot && heat < 0.01f && kotlin.math.abs(k - 1f) < 0.002f && kotlin.math.abs(v) < 0.02f) { k = 1f; v = 0f; heat = 0f; ticking = false; return }
