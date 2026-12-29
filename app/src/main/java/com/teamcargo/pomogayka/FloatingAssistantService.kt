@@ -212,7 +212,7 @@ class FloatingAssistantService : Service() {
             }
         }
         // тёмная тема телефона не должна перекрашивать лисёнка
-        if (android.os.Build.VERSION.SDK_INT >= 29) bubble.isForceDarkAllowed = false
+        if (android.os.Build.VERSION.SDK_INT >= 29) bubble?.isForceDarkAllowed = false
         windowManager.addView(bubble, params)
         val view = bubble!!
         if (view.selfAnimated) {
