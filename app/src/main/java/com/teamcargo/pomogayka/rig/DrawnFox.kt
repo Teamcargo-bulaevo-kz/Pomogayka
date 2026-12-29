@@ -125,7 +125,7 @@ class DrawnFox {
         when (name) {
             "blink" -> if (blinkT < 0f) blinkT = 0f
             "flick" -> flick(Random.nextBoolean())
-            "startle" -> { startleT = 0f; earL.velocity -= 200f; earR.velocity -= 200f }
+            "startle" -> { startleT = 0f; waveT = -1f; groomT = -1f; yawnT = -1f; earL.velocity -= 200f; earR.velocity -= 200f }
             "wave" -> { waveT = 0f; groomT = -1f }
             "groom" -> { groomT = 0f; waveT = -1f }
             "bat" -> { batT = 0f; waveT = -1f; groomT = -1f }
@@ -137,8 +137,8 @@ class DrawnFox {
             "step" -> { stepT = 0f; stepSide = -stepSide }
             "stepL" -> { stepT = 0f; stepSide = 1f }
             "stepR" -> { stepT = 0f; stepSide = -1f }
-            "dizzy" -> if (faintT < 0f) dizzyT = 0f
-            "faint" -> { faintT = 0f; dizzyT = -1f }
+            "dizzy" -> if (faintT < 0f) { dizzyT = 0f; waveT = -1f; groomT = -1f }
+            "faint" -> { faintT = 0f; dizzyT = -1f; waveT = -1f; groomT = -1f; yawnT = -1f }
             "heart" -> spawnHeart()
             "hearts" -> repeat(4) { spawnHeart() }
         }
@@ -309,6 +309,7 @@ class DrawnFox {
         Shape(1, floatArrayOf(ax, ay, ar, bx, by, br), fill, fill, outline)
     private fun polyShape(pts: FloatArray, fill: Int, outline: Boolean = true) = Shape(2, pts, fill, fill, outline)
 
+    private var lightX = 0f; private var lightY = 0f; private var lightR = 1f
     private val LW = 3.4f   // толщина контура
 
     fun draw(c: RigCanvas, alpha: Float = 1f) {
@@ -419,6 +420,9 @@ class DrawnFox {
 
         // --- тело: бедро + живот + грудь, единый силуэт
         val body = Group(0f)
+        proj(hip); val gx0 = sx - 42f; val gy0 = sy - 42f; val gx1 = sx + 42f; val gy1 = sy + 42f
+        proj(chest); val bx0 = min(gx0, sx - 40f); val by0 = min(gy0, sy - 40f); val bx1 = max(gx1, sx + 40f); val by1 = max(gy1, sy + 40f)
+        lightX = bx0 + (bx1 - bx0) * 0.36f; lightY = by0 + (by1 - by0) * 0.22f; lightR = max(bx1 - bx0, by1 - by0) * 0.8f
         proj(hip); body.shapes += circleShape(sx, sy, 42f + br * 0.5f, pal.fur, pal.furLight); var bd = sd
         proj((hip.x + chest.x) / 2f, (hip.y + chest.y) / 2f + 2f, 0f); body.shapes += circleShape(sx, sy, 41f + br * 0.8f, pal.fur, pal.furLight)
         proj(chest); body.shapes += circleShape(sx, sy, 40f + br * 0.6f, pal.fur, pal.furLight); bd = (bd + sd) / 2f
@@ -635,7 +639,8 @@ class DrawnFox {
         for (s in g.shapes) if (s.kind == 0) { x0 = min(x0, s.a[0] - s.a[2]); y0 = min(y0, s.a[1] - s.a[2]); x1 = max(x1, s.a[0] + s.a[2]); y1 = max(y1, s.a[1] + s.a[2]) }
         for (s in g.shapes) {
             val p = fillPoly(s)
-            if (s.kind == 0 && s.light != s.fill)
+            if (s.kind == 0 && !s.outline) c.fillPolygonRadial(p, lightX, lightY, lightR, s.light, s.fill)   // бедро сливается с телом
+            else if (s.kind == 0 && s.light != s.fill)
                 c.fillPolygonRadial(p, x0 + (x1 - x0) * 0.36f, y0 + (y1 - y0) * 0.22f, max(x1 - x0, y1 - y0) * 0.8f, s.light, s.fill)
             else c.fillPolygon(p, s.fill)
         }

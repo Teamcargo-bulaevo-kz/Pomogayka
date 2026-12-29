@@ -17,7 +17,7 @@ import kotlin.random.Random
  */
 const val W = 220                 // размер окна лисёнка
 const val S = W / 400f * DrawnFox.SCALE   // пикселей в единице рига
-const val GROUND = W * 0.96f              // где в окне земля
+const val GROUND = W * 0.90f              // где в окне земля
 val prefs: Preferences = Preferences.userRoot().node("pomogayka")
 
 fun screenBounds(): Rectangle {
@@ -411,7 +411,7 @@ fun renderFox(f: DrawnFox, size: Int): BufferedImage {
     val g = img.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
     val k = size / 400.0 * DrawnFox.SCALE
-    g.translate(size / 2.0, size * 0.96); g.scale(k, k); g.translate(-200.0, -392.0)
+    g.translate(size / 2.0, size * 0.90); g.scale(k, k); g.translate(-200.0, -392.0)
     f.draw(VectorCanvas().also { it.g = g }); g.dispose()
     return img
 }

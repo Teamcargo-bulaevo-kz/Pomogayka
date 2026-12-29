@@ -237,7 +237,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val dt = ((now - lastT).coerceIn(0L, 100L)) / 1000f
         lastT = now
         val w = width.toFloat()
-        val ground = height - w * 0.05f
+        val ground = height - w * 0.10f
         val k = 1f - exp(-smoothing * dt)
         sx += (targetSx - sx) * k; sy += (targetSy - sy) * k; tilt += (targetTilt - tilt) * k
         curWagAmp += (wagAmp - curWagAmp) * (1f - exp(-4f * dt))
