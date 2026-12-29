@@ -12,12 +12,13 @@ import com.teamcargo.pomogayka.rig.Coat
 import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
 
-/** Отрисовка рига на Android: слои натягиваются на сетки через Canvas.drawBitmapMesh. */
-/** [vectorOnly] — для лисёнка, нарисованного кодом: картинки слоёв не загружаются. */
+/**
+ * Отрисовка рига на Android: слои натягиваются на сетки через Canvas.drawBitmapMesh.
+ * [vectorOnly] — для лисёнка, нарисованного кодом: картинки слоёв не загружаются.
+ */
 class AndroidRigCanvas(res: Resources, coatId: String? = null, vectorOnly: Boolean = false) : RigCanvas {
     private val bitmaps: List<Bitmap?>
     private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
@@ -94,20 +95,42 @@ class AndroidRigCanvas(res: Resources, coatId: String? = null, vectorOnly: Boole
 
     override fun popClip() { canvas?.restore() }
 
-    override fun fillPolygon(poly: FloatArray, argb: Int) {
-        fill.color = argb
-        canvas?.drawPath(toPath(poly, true), fill)
+    // Тёмная тема (особенно MIUI) сама перекрашивает сплошные светлые заливки в чёрные, а радиальные
+    // градиенты не трогает — поэтому даже ровный цвет кладём градиентом из двух одинаковых цветов.
+    private val solids = HashMap<Int, android.graphics.Shader>()
+    private fun solid(argb: Int): android.graphics.Shader {
+        if (solids.size > 256) solids.clear()
+        return solids.getOrPut(argb) { android.graphics.RadialGradient(0f, 0f, 1000f, argb, argb, android.graphics.Shader.TileMode.CLAMP) }
     }
-
-    private val grad = Paint(Paint.ANTI_ALIAS_FLAG)
-    override fun fillPolygonRadial(poly: FloatArray, cx: Float, cy: Float, r: Float, inner: Int, outer: Int) {
-        if (r <= 0.5f) { fillPolygon(poly, outer); return }
-        grad.shader = android.graphics.RadialGradient(cx, cy, r, inner, outer, android.graphics.Shader.TileMode.CLAMP)
+    override fun fillPolygon(poly: FloatArray, argb: Int) {
+        grad.shader = solid(argb)
         canvas?.drawPath(toPath(poly, true), grad)
     }
 
+    private val grad = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val union = Path()
+    // свет меха одинаков у многих частей подряд — шейдер переиспользуется
+    private var gKey = FloatArray(4); private var gIn = 0; private var gOut = 0; private var gShader: android.graphics.Shader? = null
+    override fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) {
+        union.rewind(); union.fillType = Path.FillType.WINDING
+        for (p in polys) {
+            val n = p.size / 2; val cw = com.teamcargo.pomogayka.rig.clockwise(p)
+            for (k in 0 until n) { val i = if (cw) k else n - 1 - k; if (k == 0) union.moveTo(p[i * 2], p[i * 2 + 1]) else union.lineTo(p[i * 2], p[i * 2 + 1]) }
+            union.close()
+        }
+        if (r <= 0.5f) grad.shader = solid(outer)
+        else {
+            if (gShader == null || gKey[0] != cx || gKey[1] != cy || gKey[2] != r || gKey[3] != hold || gIn != inner || gOut != outer) {
+                gShader = android.graphics.RadialGradient(cx, cy, r, intArrayOf(inner, outer), floatArrayOf(hold.coerceIn(0f, 0.98f), 1f), android.graphics.Shader.TileMode.CLAMP)
+                gKey[0] = cx; gKey[1] = cy; gKey[2] = r; gKey[3] = hold; gIn = inner; gOut = outer
+            }
+            grad.shader = gShader
+        }
+        canvas?.drawPath(union, grad)
+    }
+
     override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) {
-        stroke.color = argb; stroke.strokeWidth = width
+        stroke.shader = solid(argb); stroke.strokeWidth = width
         canvas?.drawPath(toPath(pts, false), stroke)
     }
 }

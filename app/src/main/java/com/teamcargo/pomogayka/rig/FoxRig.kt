@@ -16,6 +16,13 @@ import kotlin.random.Random
  * Куда риг рисует. Реализации: Android Canvas (drawBitmapMesh) и просмотрщик на компьютере.
  * Все координаты — в пространстве рига 400×400.
  */
+/** Обход многоугольника по часовой стрелке: так слитые фигуры не вычитаются друг из друга. */
+fun clockwise(p: FloatArray): Boolean {
+    var a = 0f; val n = p.size / 2
+    for (i in 0 until n) { val j = (i + 1) % n; a += p[i * 2] * p[j * 2 + 1] - p[j * 2] * p[i * 2 + 1] }
+    return a >= 0f
+}
+
 interface RigCanvas {
     /** Слой [layer] (индекс в [RigData.LAYERS]), натянутый на сетку вершин [verts] (x,y по строкам). */
     fun drawMesh(layer: Int, verts: FloatArray, alpha: Float)
@@ -25,8 +32,11 @@ interface RigCanvas {
     fun popClip()
     fun fillPolygon(poly: FloatArray, argb: Int)
     fun strokePolyline(pts: FloatArray, width: Float, argb: Int)
-    /** Заливка с радиальным градиентом (центр [cx],[cy], радиус [r]); по умолчанию — одним цветом. */
-    fun fillPolygonRadial(poly: FloatArray, cx: Float, cy: Float, r: Float, inner: Int, outer: Int) = fillPolygon(poly, outer)
+    /**
+     * Несколько фигур, слитых в одну (без наложения полупрозрачности). Цвет — радиальный градиент с центром
+     * [cx],[cy] и радиусом [r]: до доли [hold] держится [inner], дальше плавно переходит в [outer]. При r = 0 — просто [outer].
+     */
+    fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) { for (p in polys) fillPolygon(p, outer) }
 }
 
 /** Пружина второго порядка: всё в риге двигается с инерцией, без рывков. */

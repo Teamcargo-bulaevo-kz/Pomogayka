@@ -97,6 +97,7 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
     init {
+        if (android.os.Build.VERSION.SDK_INT >= 29) view.isForceDarkAllowed = false
         view.setOnTouchListener { _, e -> onTouch(e) }
         clamp(); place()
         try { wm.addView(view, params) } catch (_: Exception) { alive = false }
