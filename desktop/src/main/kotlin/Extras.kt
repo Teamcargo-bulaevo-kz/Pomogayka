@@ -155,7 +155,7 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
             val box = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false; alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 18, 0, 0) }
             more(f).forEach { it.alignmentX = 0f; box.add(it) }; box.isVisible = opt.on(f)
             root.add(Box.createVerticalStrut(10))
-            root.add(JCheckBox(f.title, opt.on(f)).apply { isOpaque = false; alignmentX = 0f; font = font.deriveFont(Font.BOLD, 15f)
+            root.add(JCheckBox(f.title.replace("телефон", "компьютер"), opt.on(f)).apply { isOpaque = false; alignmentX = 0f; font = font.deriveFont(Font.BOLD, 15f)
                 addActionListener { opt.set(f, isSelected); if (f == Feature.REMIND && !isSelected) opt.lessonEnd = 0L; box.isVisible = isSelected; fox.apply(); refresh(); root.revalidate() } })
             root.add(JLabel("<html><div style='width:360px;color:#6b645c'>${f.about.replace(", перерыв", "").replace("видео, музыка или звонок", "видео или музыка").replace(", ночь и перемену погоды", " и ночь")}</div></html>").apply { alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 22, 0, 0) }); root.add(box)
         }
