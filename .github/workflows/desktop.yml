@@ -22,6 +22,7 @@ jobs:
       - name: Build jar
         run: gradle -p desktop jar
       - name: Self test (рисует кадры без экрана)
+        shell: bash
         run: java -Djava.awt.headless=true -jar desktop/build/libs/Pomogayka.jar --selftest selftest.png
       - name: Package app (с встроенной Java)
         shell: bash
