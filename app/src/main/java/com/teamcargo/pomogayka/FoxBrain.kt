@@ -311,6 +311,17 @@ class FoxBrain(
         val c = 0.22f
         // сила приседа/вытягивания: маленький шажок — чуть-чуть, большой прыжок — всем телом
         val power = if (big) 1f else if (run) 0.8f else 0.5f
+        if (view.cartoon && !big) {
+            // мультяшный лисёнок не прыгает, а идёт или бежит на четырёх лапах
+            return Step(1, onStart = { st ->
+                fx = x; fy = y; ex = tx.coerceIn(0f, maxX); ey = ty.coerceIn(minY, maxY)
+                if (abs(ex - fx) > 6) view.face(ex - fx)
+                if (frameNeedsReset()) view.setFrame("idle", 120)
+                view.crouch = 0f; view.stretch = 0f; view.lift = 0f; view.targetTilt = 0f; view.targetSx = 1f; view.targetSy = 1f
+                view.lookAt(petW / 2f + (ex - fx) * 1.5f, petH * 0.7f + (ey - fy))
+                st.ms = (hypot(ex - fx, ey - fy) / (petW * if (run) 2.1f else 0.95f) * 1000f).toLong().coerceAtLeast(16L)
+            }, onUpdate = { u -> x = fx + (ex - fx) * u; y = fy + (ey - fy) * u })
+        }
         return Step(dur, onStart = {
             fx = x; fy = y; ex = tx.coerceIn(0f, maxX); ey = ty.coerceIn(minY, maxY); landed = false
             if (abs(ex - fx) > 6) view.face(ex - fx)
@@ -370,6 +381,8 @@ class FoxBrain(
         })
     }
 
+    private fun frameNeedsReset() = !view.isRigFrame
+
     /** Прыжок на месте (подскок от радости). */
     private fun bounce(height: Float = 0.16f, ms: Long = 560L) = Step(ms, onStart = {
         view.smoothing = 22f
@@ -415,7 +428,7 @@ class FoxBrain(
                 if (!run && i < n) {
                     // идёт не механически: паузы разной длины, иногда останавливается оглядеться
                     if (Random.nextFloat() < 0.12f) list += lookAround(Random.nextLong(700, 1400))
-                    else list += pause(Random.nextLong(40, 260))
+                    else if (!view.cartoon) list += pause(Random.nextLong(40, 260))
                 }
             }
             if (thenSettle) list += settle()
@@ -1102,6 +1115,7 @@ class FoxBrain(
         interrupt()
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
         mode = Mode.CARRY
+        view.carried = true
         carryStart = now
         carryVX = 0f; swing = 0f; swingV = 0f
         carryVY = 0f; shakeE = 0f; shakeHard = 0f; gentle = 0f
@@ -1146,6 +1160,7 @@ class FoxBrain(
 
     private fun endCarry(now: Long) {
         mode = Mode.AUTO
+        view.carried = false
         queue.clear()
         view.purr = 0f
         if (view.rigged && shakeHard > 1.0f) {

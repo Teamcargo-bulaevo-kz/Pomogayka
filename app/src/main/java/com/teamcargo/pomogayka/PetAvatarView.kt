@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
 import android.view.View
+import com.teamcargo.pomogayka.rig.DrawnFox
 import com.teamcargo.pomogayka.rig.FoxRig
 import com.teamcargo.pomogayka.rig.SleepRig
 import kotlin.math.PI
@@ -47,8 +48,15 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     private var mood = "idle"
 
     // ---------- риг: сидячие позы рисуются деформацией сеток (дыхание, мимика, взгляд, уши, хвост) ----------
+    private val petPrefs = context.getSharedPreferences("pet_prefs", Context.MODE_PRIVATE)
+    /** Мультяшный лисёнок, нарисованный кодом (по умолчанию); "photo" — прежний пушистый. */
+    val cartoon = pet == "fox" && petPrefs.getString("fox_style", "cartoon") != "photo"
+    private val drawn = DrawnFox().apply { setCoat(petPrefs.getString("fox_coat", null)) }
+    private var lastMoveAt = 0L
+    /** Лисёнка держат в руках: окно двигается, но он не идёт. */
+    var carried = false
     private val rigCanvas: AndroidRigCanvas? = if (pet == "fox")
-        AndroidRigCanvas(resources, context.getSharedPreferences("pet_prefs", Context.MODE_PRIVATE).getString("fox_coat", null)).takeIf { it.ready } else null
+        AndroidRigCanvas(resources, petPrefs.getString("fox_coat", null), cartoon).takeIf { it.ready } else null
     private val rig = FoxRig()
     private val sleepRig = SleepRig()
     private val rigFrames = mapOf("idle" to "neutral", "blink" to "content", "happy" to "happy", "sad" to "sad", "yawn" to "neutral")
@@ -77,7 +85,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Мурчит 0..1 (риг). */
     var purr = 0f
     /** Риг занят головокружением или обмороком. */
-    val rigBusy: Boolean get() = rigged && rig.busy
+    val rigBusy: Boolean get() = if (cartoon) drawn.busy else rigged && rig.busy
     private var worldX = Float.NaN
     private var worldY = 0f
     private var prevMX = Float.NaN
@@ -88,12 +96,12 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     fun setWorld(x: Float, y: Float) { worldX = x; worldY = y }
 
     /** Разовое движение рига: yawn, shake, startle, flick, blink, step. */
-    fun rigImpulse(name: String) { rig.impulse(name) }
+    fun rigImpulse(name: String) { if (cartoon) drawn.impulse(name) else rig.impulse(name) }
 
     /** Спрайтовый ли персонаж (управляется [FoxBrain]). */
-    val selfAnimated: Boolean get() = frames.isNotEmpty()
+    val selfAnimated: Boolean get() = cartoon || frames.isNotEmpty()
 
-    private val frames: Map<String, Bitmap> = if (pet == "fox") loadFox() else emptyMap()
+    private val frames: Map<String, Bitmap> = if (pet == "fox" && !cartoon) loadFox() else emptyMap()
 
     /** Точка крепления хвоста в пикселях кадра 320×320. */
     private val tailPivot = mapOf(
@@ -161,7 +169,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Сменить позу с плавным перетеканием за [fade] мс. */
     fun setFrame(name: String, fade: Long = 200L) {
         if (name == frame || !frames.containsKey(name)) return
-        if (name == "yawn" && rigCanvas != null) rig.impulse("yawn")
+        if (name == "yawn" && rigCanvas != null) rigImpulse("yawn")
         prevFrame = frame
         frame = name
         fadeMs = fade
@@ -212,6 +220,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (cartoon) { drawCartoon(canvas); postInvalidateOnAnimation(); return }
         if (frames.isEmpty()) { drawVector(canvas); return }
         drawFox(canvas)
         postInvalidateDelayed(when {
@@ -220,6 +229,66 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             rigCanvas != null -> 16L     // риг: 60 кадров/с, чтобы мимика и дыхание были плавными
             else -> 33L
         })
+    }
+
+    /** Лисёнок, нарисованный кодом: сам встаёт, идёт в сторону движения окна (боком, к зрителю, спиной) и садится. */
+    private fun drawCartoon(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val dt = ((now - lastT).coerceIn(0L, 100L)) / 1000f
+        lastT = now
+        val w = width.toFloat()
+        val ground = height - w * 0.05f
+        val k = 1f - exp(-smoothing * dt)
+        sx += (targetSx - sx) * k; sy += (targetSy - sy) * k; tilt += (targetTilt - tilt) * k
+        curWagAmp += (wagAmp - curWagAmp) * (1f - exp(-4f * dt))
+        if (!worldX.isNaN()) {
+            if (!prevMX.isNaN() && dt > 0f) {
+                val kv = 1f - exp(-14f * dt)
+                velX += ((worldX - prevMX) / dt - velX) * kv; velY += ((worldY - prevMY) / dt - velY) * kv
+            }
+            prevMX = worldX; prevMY = worldY
+        }
+        val unit = w / 400f * DrawnFox.SCALE            // пикселей в единице рига
+        val v = kotlin.math.hypot(velX, velY) / unit
+        val f = drawn
+        val moving = !carried && v > 28f
+        if (moving) { lastMoveAt = now; f.heading = (kotlin.math.atan2(velY, velX) * 180f / PI.toFloat() + 360f) % 360f }
+        f.speed = if (moving && lift < 0.01f) v else 0f
+        val asleep = frame == "sleep"
+        val resting = now - lastMoveAt > 420 && lift < 0.01f && !carried
+        val toUser = lookView?.get(0)?.isNaN() == true
+        if (!moving) f.heading = if (carried || toUser) 90f else 90f - facing * 30f   // сидит вполоборота
+        f.lie = if (asleep) 1f else 0f; f.sleep = f.lie
+        f.sit = if (resting && !asleep) 1f else 0f
+        f.expression = expression ?: rigFrames[frame] ?: "neutral"
+        f.eyesOverride = when (eyes) { 1 -> 0.5f; 2 -> 1f; else -> -1f }
+        f.headTilt = tilt * 0.7f
+        f.wag = (curWagAmp / 18f).coerceIn(0f, 1.2f); f.wagHz = 1000f / wagMs.coerceAtLeast(120L)
+        f.crouch = crouch; f.stretch = stretch; f.pawHold = pawHold; f.purr = purr
+        f.lift = lift * w / unit
+        mRig.reset()
+        mRig.postTranslate(-200f, -392f); mRig.postScale(unit * sx, unit * sy); mRig.postTranslate(w / 2f, ground)
+        val lv = lookView
+        f.lookTarget = when {
+            lv == null -> null
+            lv[0].isNaN() -> floatArrayOf(200f, 190f)
+            mRig.invert(mInv) -> { pt[0] = lv[0]; pt[1] = lv[1]; mInv.mapPoints(pt); floatArrayOf(pt[0], pt[1]) }
+            else -> null
+        }
+        f.update(dt)
+        if (dustStart >= 0) {
+            val u = (now - dustStart) / 420f
+            if (u >= 1f) dustStart = -1 else for (i in 0 until 5) {
+                val dir = if (i % 2 == 0) 1f else -1f
+                dustPaint.alpha = (150 * (1f - u)).toInt()
+                canvas.drawCircle(w / 2 + dir * w * (0.18f + 0.05f * i + 0.22f * u), ground - w * (0.02f + 0.05f * u * (1 + i % 3)), w * (0.025f + 0.02f * u), dustPaint)
+            }
+        }
+        val rc = rigCanvas ?: return
+        val save = canvas.save()
+        canvas.concat(mRig); rc.canvas = canvas
+        f.draw(rc)
+        rc.canvas = null; canvas.restoreToCount(save)
     }
 
     private fun drawFox(canvas: Canvas) {

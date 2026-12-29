@@ -25,6 +25,8 @@ interface RigCanvas {
     fun popClip()
     fun fillPolygon(poly: FloatArray, argb: Int)
     fun strokePolyline(pts: FloatArray, width: Float, argb: Int)
+    /** Заливка с радиальным градиентом (центр [cx],[cy], радиус [r]); по умолчанию — одним цветом. */
+    fun fillPolygonRadial(poly: FloatArray, cx: Float, cy: Float, r: Float, inner: Int, outer: Int) = fillPolygon(poly, outer)
 }
 
 /** Пружина второго порядка: всё в риге двигается с инерцией, без рывков. */

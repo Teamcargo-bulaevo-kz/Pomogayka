@@ -71,6 +71,20 @@ class MainActivity : Activity() {
         }
         updateCoatButton()
         root.addView(coatButton)
+        val styleButton = Button(this)
+        fun updateStyleButton() {
+            styleButton.text = if (prefs.getString("fox_style", "cartoon") == "photo") "Вид: пушистый (прежний)" else "Вид: мультяшный"
+        }
+        styleButton.setOnClickListener {
+            prefs.edit().putString("fox_style", if (prefs.getString("fox_style", "cartoon") == "photo") "cartoon" else "photo").apply()
+            updateStyleButton()
+            if (Settings.canDrawOverlays(this)) {
+                stopService(Intent(this, FloatingAssistantService::class.java))
+                startService(Intent(this, FloatingAssistantService::class.java))
+            }
+        }
+        updateStyleButton()
+        root.addView(styleButton)
         root.addView(TextView(this).apply {
             text = "Игры: дважды тапни лисёнка — достанет клубок. Клубок можно бросать пальцем, долгое нажатие убирает его. Гладь — мурчит. Возьми на руки (долгое нажатие) и аккуратно покачай — мурлычет, потряси сильно — закружится голова."
             textSize = 13f; setTextColor(Color.rgb(110, 100, 92)); setPadding(0, 8, 0, 16)

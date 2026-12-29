@@ -13,7 +13,8 @@ import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
 
 /** Отрисовка рига на Android: слои натягиваются на сетки через Canvas.drawBitmapMesh. */
-class AndroidRigCanvas(res: Resources, coatId: String? = null) : RigCanvas {
+/** [vectorOnly] — для лисёнка, нарисованного кодом: картинки слоёв не загружаются. */
+class AndroidRigCanvas(res: Resources, coatId: String? = null, vectorOnly: Boolean = false) : RigCanvas {
     private val bitmaps: List<Bitmap?>
     private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -35,7 +36,7 @@ class AndroidRigCanvas(res: Resources, coatId: String? = null) : RigCanvas {
             "sleep" to R.drawable.rig_sleep, "paw" to R.drawable.rig_paw, "paw_b" to R.drawable.rig_paw_b
         )
         val coat = Coat.byId(coatId)
-        bitmaps = RigData.LAYERS.map { l ->
+        bitmaps = if (vectorOnly) emptyList() else RigData.LAYERS.map { l ->
             val b = ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) }
             if (b == null || coat.id == "fire") b else {
                 // перекраска окраса: один раз при загрузке
@@ -96,6 +97,13 @@ class AndroidRigCanvas(res: Resources, coatId: String? = null) : RigCanvas {
     override fun fillPolygon(poly: FloatArray, argb: Int) {
         fill.color = argb
         canvas?.drawPath(toPath(poly, true), fill)
+    }
+
+    private val grad = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun fillPolygonRadial(poly: FloatArray, cx: Float, cy: Float, r: Float, inner: Int, outer: Int) {
+        if (r <= 0.5f) { fillPolygon(poly, outer); return }
+        grad.shader = android.graphics.RadialGradient(cx, cy, r, inner, outer, android.graphics.Shader.TileMode.CLAMP)
+        canvas?.drawPath(toPath(poly, true), grad)
     }
 
     override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) {

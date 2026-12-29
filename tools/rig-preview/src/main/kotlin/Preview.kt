@@ -89,6 +89,11 @@ class J2DCanvas(private val g: Graphics2D, private val layers: List<BufferedImag
     override fun pushClip(poly: FloatArray) { clips.addLast(g.clip); g.clip(path(poly, true)) }
     override fun popClip() { g.clip = clips.removeLast() }
     override fun fillPolygon(poly: FloatArray, argb: Int) { g.color = Color(argb, true); g.fill(path(poly, true)) }
+    override fun fillPolygonRadial(poly: FloatArray, cx: Float, cy: Float, r: Float, inner: Int, outer: Int) {
+        if (r <= 0.5f) { fillPolygon(poly, outer); return }
+        g.paint = java.awt.RadialGradientPaint(cx, cy, r, floatArrayOf(0f, 1f), arrayOf(Color(inner, true), Color(outer, true)))
+        g.fill(path(poly, true))
+    }
     override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) {
         g.color = Color(argb, true); g.stroke = BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.draw(path(pts, false))
     }
@@ -215,7 +220,34 @@ fun game(rig: FoxRig, t: Float, prev: Float): String {
     return when { t < 4.4f -> "мурчит"; t < 6.3f -> "бьёт лапкой клубок"; t < 9.3f -> "кружится голова"; else -> "обморок" }
 }
 
+/** Нарисованный кодом лисёнок: показ всего, что умеет. */
+fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): String {
+    fun at(x: Float) = prev < x && t >= x
+    f.speed = 0f; f.lie = 0f; f.sleep = 0f; f.sit = 1f; f.heading = 90f; f.expression = "neutral"; f.wag = 0.3f; f.wagHz = 0.7f; f.purr = 0f
+    f.lookX = 0f; f.lookY = 0f; f.crouch = 0f; f.stretch = 0f
+    if (at(1.8f)) f.impulse("wave"); if (at(4.3f)) f.impulse("groom")
+    if (at(21.0f)) f.impulse("bat"); if (at(23.6f)) f.impulse("dizzy"); if (at(26.3f)) f.impulse("faint"); if (at(31.6f)) f.impulse("yawn")
+    return when {
+        t < 1.8f -> { f.lookX = sin(t * 3f) * 0.9f; "сидит, смотрит" }
+        t < 4.2f -> { f.expression = "happy"; f.wag = 1f; f.wagHz = 2f; "машет" }
+        t < 8.6f -> "умывается"
+        t < 13f -> { f.sit = 0f; f.speed = 90f; f.heading = 90f + 360f * ((t - 8.9f) / 3.8f).coerceIn(0f, 1f); "разворот на 360°" }
+        t < 15.5f -> { f.sit = 0f; f.heading = 8f; f.speed = 200f; "идёт" }
+        t < 17.5f -> { f.sit = 0f; f.heading = 8f; f.speed = 520f; f.expression = "excited"; "бежит" }
+        t < 19f -> { f.sit = 0f; f.heading = 135f; f.speed = 200f; "развернулся, идёт к тебе" }
+        t < 20.8f -> { f.sit = 0f; f.heading = 285f; f.speed = 200f; "уходит, вид сзади" }
+        t < 21.8f -> { f.heading = 40f; f.expression = "excited"; "бьёт лапкой" }
+        t < 23.6f -> { f.heading = 70f; f.purr = 1f; "мурчит" }
+        t < 26.3f -> "кружится голова"
+        t < 31.5f -> { f.heading = 65f; "обморок" }
+        t < 34f -> { f.heading = 60f; f.expression = "sleepy"; "зевает" }
+        t < 35.5f -> { f.sit = 0f; f.lie = 1f; f.heading = 50f; "лёг" }
+        else -> { f.sit = 0f; f.lie = 1f; f.sleep = 1f; f.heading = 40f; "спит" }
+    }
+}
+
 fun main(args: Array<String>) {
+    if (args.getOrNull(6) == "drawn") { drawnMain(args); return }
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
     val fps = args.getOrElse(3) { "30" }.toInt()
@@ -292,5 +324,28 @@ fun main(args: Array<String>) {
             java.awt.image.RescaleOp(floatArrayOf(d, d, d, 1f), floatArrayOf(0f, 0f, 0f, 0f), null).filter(img, img)
         }
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(f)))
+    }
+}
+
+fun drawnMain(args: Array<String>) {
+    val out = File(args[1]); out.mkdirs()
+    val seconds = args[2].toFloat(); val fps = args[3].toInt(); val scale = args[4].toDouble()
+    val only = args.getOrNull(5)?.takeIf { it != "-" }?.split(",")?.map { it.toFloat() }
+    val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setCoat(args.getOrNull(8)) }
+    for (i in 0..(seconds * fps).toInt()) {
+        val t = i.toFloat() / fps
+        val label = drawn(fox, t, t - 1f / fps)
+        repeat(4) { fox.update(0.25f / fps) }
+        if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
+        val sz = (400 * scale).toInt()
+        val img = BufferedImage(sz, sz + 24, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
+        g.color = Color(90, 84, 78); g.font = Font("DejaVu Sans", Font.PLAIN, 13); g.drawString(label, 6, sz + 16)
+        g.scale(scale, scale); g.translate(200.0, 384.0); g.scale(1.2, 1.2); g.translate(-200.0, -392.0)
+        fox.draw(J2DCanvas(g, emptyList()))
+        g.dispose()
+        ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
     }
 }

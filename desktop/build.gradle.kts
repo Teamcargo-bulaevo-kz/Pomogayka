@@ -5,7 +5,6 @@ plugins {
 }
 repositories { mavenCentral() }
 sourceSets["main"].kotlin.srcDirs("src/main/kotlin", "../app/src/main/java/com/teamcargo/pomogayka/rig")
-sourceSets["main"].resources.srcDirs("../art/fox-kit/parts")
 application {
     mainClass.set("DesktopKt")
     applicationName = "Pomogayka"
