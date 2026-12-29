@@ -232,7 +232,11 @@ class FoxBrain(
         when (mode) {
             Mode.CARRY -> updateCarry(dt)
             Mode.PET -> updatePet(dt, now)
-            else -> runQueue(now)
+            // коснулись — замирает и ждёт, что будет: погладят, толкнут или возьмут; из-под пальца не уходит
+            else -> if (touching && !decided) {
+                curStart += (dt * 1000f).toLong()
+                if (now - climbAt < 200) { climbAt = now; view.climbSpeed = 0f }
+            } else runQueue(now)
         }
 
         val climbing = now - climbAt < 100

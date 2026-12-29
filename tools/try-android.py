@@ -72,16 +72,16 @@ def part_play():
     cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
     away = lambda q: ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5 / (p[2]-p[0])
     sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); way = []
-    while time.time() - t0 < 3: way.append(round(away(pet()), 1))
+    while time.time() - t0 < 2.2: way.append(round(away(pet()), 1))
     shot('21_shoved'); say('  как понял:', sh('logcat -d -s Pomogayka:I | tail -3'))
     check('понял, что отодвинули', 'жест: отодвинули' in journal())
     check('отодвинули — ушёл', way[-1] > 0.8, f'ширин от места: {way}')
     near = 9
-    while time.time() - t0 < 5: near = min(near, away(pet())); time.sleep(.3)
-    check('5 секунд не возвращается', near > 0.6, f'ближе всего {near:.1f}')
+    while time.time() - t0 < 5: near = min(near, away(pet()))
+    check('5 секунд не возвращается', 0.6 < near < 9, f'ближе всего {near:.1f}')
     # погладить пальцем: туда-сюда, не сдвигается
     p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; ev = f'input motionevent DOWN {cx} {cy}; ' + ''.join(f'input motionevent MOVE {cx + d} {cy}; ' for d in (40, -40) * 4)
-    sh(ev); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
+    sh(f'input motionevent DOWN {cx} {cy}'); p = pet(); sh(ev.split('; ', 1)[1]); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
     check('понял, что гладят', 'жест: гладят' in journal()); check('гладят — стоит на месте', abs(g[0]-p[0]) + abs(g[1]-p[1]) < 30, f'{p} → {g}'); time.sleep(1)
     cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > 1, frames()); time.sleep(8); shot('23_ball')
     cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
