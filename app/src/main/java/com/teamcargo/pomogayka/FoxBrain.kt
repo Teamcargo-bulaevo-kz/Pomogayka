@@ -84,6 +84,7 @@ class FoxBrain(
     private var touchY = Float.NaN
     private var mischiefAfter = 0L
     private var lastPlan = ""
+    private val QUIET = setOf("tv", "lounge", "idle", "fly")
     // ---- лазанье по полоскам ----
     private var climbAt = -10_000L          // последний кадр, когда лазал
     private var winX = startX.toFloat()     // где окно на самом деле (на стенке оно сдвинуто относительно лап)
@@ -317,6 +318,9 @@ class FoxBrain(
 
     /** Смотреть на точку экрана. */
     private fun lookScreen(sx: Float, sy: Float) = view.lookAt(sx - winX, sy - winY)
+
+    /** Журнал занятий и жестов (виден только через adb logcat -s Pomogayka). */
+    private fun log(s: String) { android.util.Log.i("Pomogayka", s) }
 
     private fun attention() {
         lastAttention = SystemClock.uptimeMillis()
@@ -690,15 +694,18 @@ class FoxBrain(
             Triple("climb", if (view.cartoon) (0.15f + 0.9f * boredom + 0.35f * character.activity) * energy * (if (awareness.seesBars) 1.4f else 0.45f) * (if (pet == "cat") 1.4f else 1f) else 0f, ::planClimb),
             Triple("mischief", if (now > mischiefAfter && now > avoidUntil) (0.15f + 0.35f * character.playfulness) * energy * (if (touched) 1.8f else 0.6f) else 0f, ::planMischief)
         ).filter { it.first != lastPlan }      // одно и то же дважды подряд не делает
+            // после спокойного занятия тянет размяться, а не усесться ещё раз
+            .map { if (lastPlan in QUIET && it.first in QUIET) Triple(it.first, it.second * 0.2f, it.third) else it }
         var r = Random.nextFloat() * plans.sumOf { it.second.toDouble() }.toFloat()
         val p = plans.firstOrNull { r -= it.second; r < 0f } ?: plans.first { it.first != "rest" }
         lastPlan = p.first
+        log("занятие: ${p.first}, сил ${(energy * 100).toInt()}%, скука ${(boredom * 100).toInt()}%")
         p.third()
     }
 
     /** Смотрит в экран, как в телевизор: устраивается спиной к тебе, следит, иногда оглядывается. */
     private fun planTV() {
-        if (Random.nextFloat() < 0.6f) queue += travel(rndF(0.1f, 0.9f) * maxX, minY + rndF(0.45f, 0.85f) * (maxY - minY), run = false)
+        if (Random.nextFloat() < 0.9f) queue += travel(rndF(0.1f, 0.9f) * maxX, minY + rndF(0.45f, 0.85f) * (maxY - minY), run = false)
         val lying = Random.nextFloat() < 0.4f
         val back = 270f + rndF(-14f, 14f)
         fun watch() = Step(Random.nextLong(1800, 3800), onStart = {
@@ -719,7 +726,7 @@ class FoxBrain(
 
     /** Разлёгся и смотрит по сторонам (котик — растёкся лужицей). */
     private fun planLounge() {
-        if (Random.nextFloat() < 0.5f) queue += travel(rndF(0f, 1f) * maxX, minY + rndF(0.5f, 1f) * (maxY - minY), run = false)
+        if (Random.nextFloat() < 0.8f) queue += travel(rndF(0f, 1f) * maxX, minY + rndF(0.5f, 1f) * (maxY - minY), run = false)
         if (Random.nextFloat() < 0.6f) queue += stretchOut()
         val h = 90f + rndF(-60f, 60f)
         queue += Step(700, onStart = { view.setFrame("idle"); view.pose = "lie"; view.headingTo = h; view.expression = "content" })
@@ -1113,6 +1120,7 @@ class FoxBrain(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touching = true; decided = false
+                log("касание, режим $mode, задержка ${SystemClock.uptimeMillis() - now} мс")
                 downT = now; downX = fx; downY = fy; lastFX = fx; lastFY = fy
                 strokePath = 0f; originX = x; originY = y
                 trail.clear(); trail.addLast(floatArrayOf(0f, fx, fy))
@@ -1134,7 +1142,7 @@ class FoxBrain(
                     val moved = hypot(fx - downX, fy - downY); val ms = now - downT
                     val straight = moved > strokePath * 0.85f && moved > petW * 0.18f      // прямой толчок, а не туда-сюда
                     val push = ms < 450 || (straight && ms < 1000)
-                    android.util.Log.i("Pomogayka", "жест: ${if (push) "отодвинули" else "погладили"}, $ms мс, сдвиг ${moved.toInt()}, путь ${strokePath.toInt()}")
+                    log("жест: ${if (push) "отодвинули" else "погладили"}, $ms мс, сдвиг ${moved.toInt()}, путь ${strokePath.toInt()}")
                     if (push) shove(fx - downX, fy - downY) else if (!sleeping) petFor(2200, false)
                 } else when (mode) {
                     Mode.CHASE -> endChase(now, fx, fy)
@@ -1202,6 +1210,7 @@ class FoxBrain(
     // ---------- погоня за пальцем ----------
 
     private fun startChase(now: Long) {
+        log("жест: зовут побегать")
         decided = true
         val wasSleeping = sleeping
         interrupt()
@@ -1341,6 +1350,7 @@ class FoxBrain(
     // ---------- поглаживание ----------
 
     private fun startPet(now: Long) {
+        log("жест: гладят")
         decided = true
         queue.clear(); cur = null
         mode = Mode.PET
@@ -1428,6 +1438,7 @@ class FoxBrain(
     // ---------- на руках ----------
 
     private fun startCarry(now: Long) {
+        log("жест: взяли на руки, ${now - downT} мс")
         decided = true
         interrupt()
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }

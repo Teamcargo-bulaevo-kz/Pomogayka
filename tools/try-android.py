@@ -102,6 +102,8 @@ def part_alive():
 
 try: globals()['part_' + PART]()
 except Exception as e: check('сценарий прошёл до конца', False, repr(e))
+say('ЖУРНАЛ ПИТОМЦА'); [say('  >', l[6:]) for l in sh('logcat -d -v time -s Pomogayka:I').splitlines()[-60:]]
+say('  > ввод:', sh('dumpsys input | grep -iE "pomogayka|FocusedWindow" | head -8'))
 c = sh('logcat -d -b crash,main | grep -E "FATAL EXCEPTION|AndroidRuntime|ANR in com.teamcargo" | head -40')
 open('try/logcat.txt', 'w').write(sh('logcat -d | grep -iE "pomogayka|AndroidRuntime" | tail -400'))
 check('без падений', PKG not in c and 'FATAL' not in c, c[:1500])
