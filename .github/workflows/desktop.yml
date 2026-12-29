@@ -1,0 +1,43 @@
+name: Desktop (Windows, macOS, Linux)
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, macos-latest, ubuntu-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build jar
+        run: gradle -p desktop jar
+      - name: Self test (рисует кадры без экрана)
+        run: java -Djava.awt.headless=true -jar desktop/build/libs/Pomogayka.jar --selftest selftest.png
+      - name: Package app (с встроенной Java)
+        shell: bash
+        run: |
+          jpackage --type app-image --name Pomogayka --app-version 1.0.0 --vendor Pomogayka \
+            --input desktop/build/libs --main-jar Pomogayka.jar --dest out
+          mkdir dist
+          cp desktop/build/libs/Pomogayka.jar dist/
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "dist/Pomogayka-Windows.zip" ./out/Pomogayka > /dev/null
+          else
+            tar -czf "dist/Pomogayka-$RUNNER_OS.tar.gz" -C out .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pomogayka-${{ runner.os }}
+          path: |
+            dist/
+            selftest.png
