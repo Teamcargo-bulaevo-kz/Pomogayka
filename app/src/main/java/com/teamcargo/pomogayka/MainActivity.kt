@@ -2,153 +2,170 @@ package com.teamcargo.pomogayka
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.graphics.Color
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.teamcargo.pomogayka.rig.Coat
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pet_prefs", MODE_PRIVATE) }
-    private lateinit var selectedLabel: TextView
+    private val petButtons = LinkedHashMap<String, Button>()
+    private lateinit var foxCard: View
+
+    // цвета свои для светлой и тёмной темы, чтобы телефон не перекрашивал экран сам
+    private val night by lazy { (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES }
+    private val cBack get() = if (night) Color.rgb(28, 26, 24) else Color.rgb(248, 246, 242)
+    private val cCard get() = if (night) Color.rgb(42, 39, 36) else Color.WHITE
+    private val cButton get() = if (night) Color.rgb(61, 56, 52) else Color.rgb(241, 236, 229)
+    private val cText get() = if (night) Color.rgb(241, 236, 230) else Color.rgb(48, 45, 42)
+    private val cHint get() = if (night) Color.rgb(184, 175, 166) else Color.rgb(100, 94, 88)
+    private val cAccent = Color.rgb(247, 149, 63)
+    private val cOnAccent = Color.rgb(52, 28, 12)
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 34, 28, 24)
-            setBackgroundColor(Color.rgb(248, 246, 242))
+            setPadding(dp(16), dp(20), dp(16), dp(32))
         }
-        root.addView(TextView(this).apply { text = "Помогайка"; textSize = 30f; setTextColor(Color.rgb(48, 45, 42)) })
-        root.addView(TextView(this).apply {
-            text = "Выбери маленького спутника. Он будет жить поверх других приложений."
-            textSize = 16f; setTextColor(Color.rgb(90, 84, 78)); setPadding(0, 12, 0, 18)
-        })
-        selectedLabel = TextView(this).apply { textSize = 18f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 4, 0, 12) }
-        root.addView(selectedLabel)
-        addPetButton(root, "🦊 Лисёнок", "fox")
-        addPetButton(root, "🐱 Котик", "cat")
-        addPetButton(root, "🐶 Собачка", "dog")
-        root.addView(TextView(this).apply {
-            text = "Характер лисёнка"
-            textSize = 19f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 18, 0, 4)
-        })
-        val charButton = Button(this)
-        fun updateCharButton() {
-            charButton.text = "Характер: " + Personality.byId(prefs.getString("fox_char", null)).title
-        }
-        charButton.setOnClickListener {
+        root.addView(label("Помогайка", 28f, cText))
+        root.addView(label("Маленький спутник, который живёт поверх других приложений.", 15f, cHint, top = 4))
+
+        // главное — всегда сверху
+        root.addView(row(
+            button("Показать", accent = true) { enableAssistant() },
+            button("Убрать") {
+                stopService(Intent(this, FloatingAssistantService::class.java))
+                Toast.makeText(this, "Помогайка убрана", Toast.LENGTH_SHORT).show()
+            }
+        ).also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(16) })
+
+        val pets = card(root, "Кто живёт на экране")
+        for ((id, title) in listOf("fox" to "🦊\nЛисёнок", "cat" to "🐱\nКотик", "dog" to "🐶\nСобачка"))
+            petButtons[id] = button(title) { prefs.edit().putString("pet", id).apply(); updateSelected(); restartAssistant() }
+        pets.addView(row(*petButtons.values.toTypedArray()))
+
+        val fox = card(root, "Лисёнок")
+        foxCard = fox
+        fox.addView(cycler("Характер", { Personality.byId(prefs.getString("fox_char", null)).title }) {
             val list = Personality.PRESETS
-            val current = list.indexOf(Personality.byId(prefs.getString("fox_char", null)))
-            prefs.edit().putString("fox_char", list[(current + 1) % list.size].id).apply()
-            updateCharButton()
-            // перезапускаем помощника, чтобы характер применился сразу
-            if (Settings.canDrawOverlays(this)) {
-                stopService(Intent(this, FloatingAssistantService::class.java))
-                startService(Intent(this, FloatingAssistantService::class.java))
-            }
-        }
-        updateCharButton()
-        root.addView(charButton)
-        // окрас: перекрашивает лисёнка без новых рисунков
-        val coatButton = Button(this)
-        fun updateCoatButton() {
-            coatButton.text = "Окрас: " + com.teamcargo.pomogayka.rig.Coat.byId(prefs.getString("fox_coat", null)).title
-        }
-        coatButton.setOnClickListener {
-            val list = com.teamcargo.pomogayka.rig.Coat.STYLES
-            val current = list.indexOf(com.teamcargo.pomogayka.rig.Coat.byId(prefs.getString("fox_coat", null)))
-            prefs.edit().putString("fox_coat", list[(current + 1) % list.size].id).apply()
-            updateCoatButton()
-            if (Settings.canDrawOverlays(this)) {
-                stopService(Intent(this, FloatingAssistantService::class.java))
-                startService(Intent(this, FloatingAssistantService::class.java))
-            }
-        }
-        updateCoatButton()
-        root.addView(coatButton)
-        val styleButton = Button(this)
-        fun updateStyleButton() {
-            styleButton.text = if (prefs.getString("fox_style", "cartoon") == "photo") "Вид: пушистый (прежний)" else "Вид: мультяшный"
-        }
-        styleButton.setOnClickListener {
+            val i = list.indexOf(Personality.byId(prefs.getString("fox_char", null)))
+            prefs.edit().putString("fox_char", list[(i + 1) % list.size].id).apply()
+            restartAssistant()
+        })
+        fox.addView(label("Ласковый любит, когда гладят; любопытный изучает экран; игривый носится и охотится; соня много спит; стеснительный сначала отбегает, а потом подкрадывается.", 13f, cHint, top = 6))
+        fox.addView(cycler("Окрас", { Coat.byId(prefs.getString("fox_coat", null)).title }) {
+            val list = Coat.STYLES
+            val i = list.indexOf(Coat.byId(prefs.getString("fox_coat", null)))
+            prefs.edit().putString("fox_coat", list[(i + 1) % list.size].id).apply()
+            restartAssistant()
+        })
+        fox.addView(cycler("Вид", { if (prefs.getString("fox_style", "cartoon") == "photo") "пушистый (прежний)" else "мультяшный" }) {
             prefs.edit().putString("fox_style", if (prefs.getString("fox_style", "cartoon") == "photo") "cartoon" else "photo").apply()
-            updateStyleButton()
-            if (Settings.canDrawOverlays(this)) {
-                stopService(Intent(this, FloatingAssistantService::class.java))
-                startService(Intent(this, FloatingAssistantService::class.java))
-            }
-        }
-        updateStyleButton()
-        root.addView(styleButton)
-        root.addView(TextView(this).apply {
-            text = "Игры: дважды тапни лисёнка — достанет клубок. Клубок можно бросать пальцем, долгое нажатие убирает его. Гладь — мурчит. Возьми на руки (долгое нажатие) и аккуратно покачай — мурлычет, потряси сильно — закружится голова."
-            textSize = 13f; setTextColor(Color.rgb(110, 100, 92)); setPadding(0, 8, 0, 16)
+            restartAssistant()
         })
-        root.addView(TextView(this).apply {
-            text = "Ласковый любит, когда гладят; любопытный изучает экран; игривый носится и охотится; соня много спит; стеснительный сначала отбегает, а потом подкрадывается. Привязанность растёт от ласки и игр и сохраняется."
-            textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 10)
-        })
-        root.addView(TextView(this).apply {
-            text = "Напоминания о перерыве"
-            textSize = 19f; setTextColor(Color.rgb(48, 45, 42)); setPadding(0, 18, 0, 4)
-        })
-        val breakButton = Button(this)
-        fun updateBreakButton() {
-            breakButton.text = "Напоминать каждые " + prefs.getInt("break_minutes", 25) + " минут"
-        }
-        breakButton.setOnClickListener {
+
+        val games = card(root, "Как играть")
+        games.addView(label("• Дважды тапни — достанет клубок. Клубок можно бросать, долгое нажатие убирает его.\n" +
+            "• Гладь пальцем — мурчит.\n" +
+            "• Долгое нажатие — взять на руки. Покачай — мурлычет, потряси сильно — закружится голова.\n" +
+            "• Привязанность растёт от ласки и игр и сохраняется.", 14f, cHint))
+
+        val rest = card(root, "Напоминания о перерыве")
+        rest.addView(cycler("Каждые", { "${prefs.getInt("break_minutes", 25)} минут" }) {
             val options = listOf(20, 25, 30, 45)
-            val current = prefs.getInt("break_minutes", 25)
-            val next = options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
-            prefs.edit().putInt("break_minutes", next).apply()
-            updateBreakButton()
+            val i = options.indexOf(prefs.getInt("break_minutes", 25)).coerceAtLeast(0)
+            prefs.edit().putInt("break_minutes", options[(i + 1) % options.size]).apply()
+        })
+        rest.addView(label("Питомец предложит паузу на 5 минут. Считается время с разблокированным экраном, пока Помогайка работает. Это оценка, а не точная статистика.", 13f, cHint, top = 6))
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(cBack)
+            isFillViewport = true
+            addView(root, MATCH_PARENT, WRAP_CONTENT)
+            if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
         }
-        updateBreakButton()
-        root.addView(breakButton)
-        root.addView(TextView(this).apply {
-            text = "Питомец предложит сделать паузу на 5 минут. Счётчик учитывает время с разблокированным экраном, пока Помогайка работает. Это оценка времени, а не точная статистика приложений."
-            textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 14)
-        })
-        root.addView(Button(this).apply {
-            text = "Показать на экране"
-            setOnClickListener { enableAssistant() }
-        })
-        root.addView(Button(this).apply {
-            text = "Убрать помощника"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, FloatingAssistantService::class.java))
-                Toast.makeText(this@MainActivity, "Помогайка убрана", Toast.LENGTH_SHORT).show()
-            }
-        })
-        setContentView(root)
+        window.statusBarColor = cBack
+        window.navigationBarColor = cBack
+        if (!night) scroll.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        setContentView(scroll)
         updateSelected()
     }
 
-    private fun addPetButton(root: LinearLayout, title: String, pet: String) {
-        root.addView(Button(this).apply {
-            text = title
-            textSize = 18f
-            setOnClickListener {
-                prefs.edit().putString("pet", pet).apply()
-                updateSelected()
-                stopService(Intent(this@MainActivity, FloatingAssistantService::class.java))
-                if (Settings.canDrawOverlays(this@MainActivity)) startService(Intent(this@MainActivity, FloatingAssistantService::class.java))
-            }
-        })
+    // ---------------------------------------------------------------- кирпичики экрана
+    private fun label(s: String, size: Float, color: Int, top: Int = 0) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color); setPadding(0, dp(top), 0, 0)
     }
 
+    private fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+
+    private fun paint(b: Button, accent: Boolean) {
+        val ripple = ColorStateList.valueOf(if (night) 0x40FFFFFF else 0x22000000)
+        b.background = RippleDrawable(ripple, shape(if (accent) cAccent else cButton, 14), null)
+        b.setTextColor(if (accent) cOnAccent else cText)
+    }
+
+    private fun button(title: String, accent: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+        text = title; textSize = 16f; isAllCaps = false; stateListAnimator = null
+        minHeight = dp(52); minimumHeight = dp(52); minWidth = 0; minimumWidth = 0
+        setPadding(dp(8), dp(10), dp(8), dp(10))
+        paint(this, accent)
+        setOnClickListener { onClick() }
+    }
+
+    /** Кнопка «Название: значение» — каждое нажатие переключает на следующее. */
+    private fun cycler(name: String, value: () -> String, next: () -> Unit): Button {
+        lateinit var b: Button
+        b = button("$name: ${value()}") { next(); b.text = "$name: ${value()}" }
+        b.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) }
+        return b
+    }
+
+    /** Кнопки в ряд, одинаковой ширины и высоты. */
+    private fun row(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = false
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        for ((i, v) in views.withIndex()) addView(v, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) leftMargin = dp(10) })
+    }
+
+    private fun card(root: LinearLayout, title: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = shape(cCard, 20)
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        addView(label(title, 18f, cText).apply { setPadding(0, 0, 0, dp(8)); gravity = Gravity.START })
+        root.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+    }
+
+    // ---------------------------------------------------------------- действия
     private fun updateSelected() {
         val pet = prefs.getString("pet", "fox") ?: "fox"
-        selectedLabel.text = "Сейчас выбран: " + when (pet) {
-            "cat" -> "🐱 Котик"
-            "dog" -> "🐶 Собачка"
-            else -> "🦊 Лисёнок"
-        }
+        for ((id, b) in petButtons) paint(b, id == pet)
+        foxCard.visibility = if (pet == "fox") View.VISIBLE else View.GONE
+    }
+
+    /** Перезапустить помощника, чтобы настройка применилась сразу. */
+    private fun restartAssistant() {
+        if (!Settings.canDrawOverlays(this)) return
+        stopService(Intent(this, FloatingAssistantService::class.java))
+        startService(Intent(this, FloatingAssistantService::class.java))
     }
 
     private fun enableAssistant() {
