@@ -550,7 +550,7 @@ class FoxBrain(
     /** Пора принести записку, порадоваться зарядке или обидеться. */
     private fun urgent(now: Long) {
         val l = life ?: return
-        if (wish != "") { if (now > wishUntil || nest != null || playScene(Need(wish))) wish = "" else return }
+        if (wish != "") { if (now > wishUntil || nest != null || (if (wish == "gag") gagNow() else playScene(Need(wish)))) wish = "" else return }
         if (scene != null && !sceneAuto || mode != Mode.AUTO || touching || nest != null || tired || !view.cartoon || view.rigBusy || (now - climbAt < 400 && scene == null) || att.mode(now) == "call") return
         val n = l.urgent(asleep) ?: return
         playScene(n)
@@ -1126,9 +1126,13 @@ class FoxBrain(
     /** Кнопка «Прикол». */
     fun gagFromButton() {
         if (nest != null) { call(); return }
-        if (mode != Mode.AUTO || view.rigBusy || !view.cartoon) return
+        if (!view.cartoon) return
+        if (gagNow()) wish = "" else { wish = "gag"; wishUntil = SystemClock.uptimeMillis() + 9_000 }      // занят — покажет чуть позже
+    }
+    private fun gagNow(): Boolean {
+        if (mode != Mode.AUTO || touching || view.rigBusy) return false
         if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
-        interrupt(); lastPlan = "gag"; planGag()
+        interrupt(); lastPlan = "gag"; planGag(); return true
     }
 
     /** Кнопка «Полазить». */

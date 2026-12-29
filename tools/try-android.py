@@ -83,7 +83,8 @@ def part_play():
     check('5 секунд не возвращается', bool(late) and min(late) > 0.8, f'ближе всего {min(late, default=0)}')
     # погладить пальцем: туда-сюда, не сдвигается
     p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; ev = f'input motionevent DOWN {cx} {cy}; ' + ''.join(f'input motionevent MOVE {cx + d} {cy}; ' for d in (40, -40) * 4)
-    sh(f'input motionevent DOWN {cx} {cy}'); p = pet(); sh(ev.split('; ', 1)[1]); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
+    # палец сразу гладит: полежит без движения полсекунды — это уже «взяли на руки»
+    sh(ev); p = pet(); sh(ev.split('; ', 1)[1]); time.sleep(.7); g = pet(); shot('21_stroke'); sh(f'input motionevent UP {cx} {cy}')
     check('понял, что гладят', 'жест: гладят' in journal()); check('гладят — стоит на месте', abs(g[0]-p[0]) + abs(g[1]-p[1]) < 30, f'{p} → {g}'); time.sleep(1)
     cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', 'other' in dict(windows()), windows()); time.sleep(8); shot('23_ball')
     cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
@@ -172,6 +173,11 @@ def nodes():
 def lesson():
     """Идёт ли урок — по записи самого приложения: в списке будильников остаются и прошлые звонки."""
     m = re.search(r'r_lesson_end">(\d+)<', sh(f'cat /data/data/{PKG}/shared_prefs/pet_prefs.xml')); return bool(m) and int(m.group(1)) > int(sh('date +%s')) * 1000
+def start_lesson(scrolls):
+    for _ in range(6):      # питомец или друг может стоять прямо на кнопке — тогда касание достанется ему
+        tap_text('Начать урок', scrolls); time.sleep(1)
+        if lesson(): return
+        sh('input swipe 900 1000 900 1500 1200'); time.sleep(3)
 def part_extras():
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); tap_text('Позвать'); time.sleep(9); seen = {}
     for i in range(9):
@@ -193,16 +199,13 @@ def part_extras():
         else: sh('input swipe 900 1500 900 1000 400'); time.sleep(1)
         if len(on) == 9: break
     check('все девять включаются', len(on) == 9 and all(on.values()), on); check('друг пришёл', 'друг пришёл' in journal())
-    check('таймер запускается', tap_text('Начать урок', 6)); time.sleep(1); check('время таймера записано', lesson()); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
+    start_lesson(6); check('таймер запускается', lesson()); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
     sh('input keyevent KEYCODE_HOME'); time.sleep(4); shot('83_two'); check('два окна: питомец и друг', 'pomogayka-friend' in sh('dumpsys window windows'))
     # таймер дозвонил, пока питомец на экране
     sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); time.sleep(3); check('таймер: принёс записку', 'сценка: note' in journal()); time.sleep(4.5); shot('84_note')
     # ...и пока он в корзинке
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3)
-    for _ in range(6):      # питомец с запиской может стоять прямо на кнопке
-        tap_text('Начать урок', 3); time.sleep(1)
-        if lesson(): break
-        sh('input swipe 900 1000 900 1500 1200'); time.sleep(3)
+    start_lesson(3)
     check('таймер запущен снова', lesson()); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
     sh('date @$(($(date +%s) + 1530))'); time.sleep(8); n = sh('dumpsys notification --noredact | grep -i "android.title" | head'); check('таймер в корзинке: уведомление', 'Время вышло' in n, n); check('корзинка не разбужена', pet() is None)
 
