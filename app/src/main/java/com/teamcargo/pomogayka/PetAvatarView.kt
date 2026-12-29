@@ -47,7 +47,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     private var mood = "idle"
 
     // ---------- риг: сидячие позы рисуются деформацией сеток (дыхание, мимика, взгляд, уши, хвост) ----------
-    private val rigCanvas: AndroidRigCanvas? = if (pet == "fox") AndroidRigCanvas(resources).takeIf { it.ready } else null
+    private val rigCanvas: AndroidRigCanvas? = if (pet == "fox")
+        AndroidRigCanvas(resources, context.getSharedPreferences("pet_prefs", Context.MODE_PRIVATE).getString("fox_coat", null)).takeIf { it.ready } else null
     private val rig = FoxRig()
     private val sleepRig = SleepRig()
     private val rigFrames = mapOf("idle" to "neutral", "blink" to "content", "happy" to "happy", "sad" to "sad", "yawn" to "neutral")
@@ -73,6 +74,10 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     var stretch = 0f
     /** Передняя лапа приподнята 0..1 («дай лапу», тянется потрогать). */
     var pawHold = 0f
+    /** Мурчит 0..1 (риг). */
+    var purr = 0f
+    /** Риг занят головокружением или обмороком. */
+    val rigBusy: Boolean get() = rigged && rig.busy
     private var worldX = Float.NaN
     private var worldY = 0f
     private var prevMX = Float.NaN
@@ -262,7 +267,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             rig.wagAmpOverride = curWagAmp * 1.1f
             rig.wagHzOverride = 1000f / wagMs.coerceAtLeast(120L)
             rig.breathBoost = breath
-            rig.crouch = crouch; rig.stretch = stretch; rig.pawHold = pawHold
+            rig.crouch = crouch; rig.stretch = stretch; rig.pawHold = pawHold; rig.purr = purr
             // скорость тела на экране (окно + подъём в прыжке) -> в пространство рига
             val mx = if (worldX.isNaN()) 0f else worldX
             val my = (if (worldX.isNaN()) 0f else worldY) - lift * w

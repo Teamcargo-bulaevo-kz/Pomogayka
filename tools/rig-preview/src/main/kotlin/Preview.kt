@@ -204,6 +204,17 @@ class TurnSim {
     }
 }
 
+/** Игровые реакции: мурчит, бьёт лапкой клубок, кружится голова, обморок. */
+fun game(rig: FoxRig, t: Float, prev: Float): String {
+    fun at(x: Float) = prev < x && t >= x
+    rig.purr = if (t in 0.3f..4.2f) 1f else 0f
+    if (at(4.6f)) rig.impulse("bat")
+    if (at(5.4f)) rig.impulse("bat")
+    if (at(6.4f)) rig.impulse("dizzy")
+    if (at(9.4f)) rig.impulse("faint")
+    return when { t < 4.4f -> "мурчит"; t < 6.3f -> "бьёт лапкой клубок"; t < 9.3f -> "кружится голова"; else -> "обморок" }
+}
+
 fun main(args: Array<String>) {
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
@@ -214,7 +225,15 @@ fun main(args: Array<String>) {
     // clean: прозрачный фон, без подписи и тени — кадры для использования в других программах
     val clean = args.getOrElse(7) { "" } == "clean"
     val sleep = SleepRig()
-    val layers = RigData.LAYERS.map { ImageIO.read(File(layersDir, "rig_${it.name}.png")) }
+    val coat = com.teamcargo.pomogayka.rig.Coat.byId(args.getOrNull(8))
+    val layers = RigData.LAYERS.map { l ->
+        val src = ImageIO.read(File(layersDir, "rig_${l.name}.png"))
+        val img = BufferedImage(src.width, src.height, BufferedImage.TYPE_INT_ARGB)
+        img.createGraphics().apply { drawImage(src, 0, 0, null); dispose() }
+        val px = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        com.teamcargo.pomogayka.rig.Coat.apply(coat, l.name, px)
+        img.setRGB(0, 0, img.width, img.height, px, 0, img.width); img
+    }
     val rig = FoxRig()
     val hop = HopSim()
     val turn = TurnSim()
@@ -229,6 +248,7 @@ fun main(args: Array<String>) {
             "paw" -> paws(rig, t, prev)
             "turn" -> turn.update(t, rig)
             "idle" -> "живёт сам по себе"
+            "game" -> game(rig, t, prev)
             else -> showcase(rig, t, prev)
         }
         prev = t

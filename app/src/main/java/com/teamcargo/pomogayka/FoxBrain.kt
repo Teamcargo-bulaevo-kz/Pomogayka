@@ -57,8 +57,22 @@ class FoxBrain(
     startY: Int,
     private val moveWindow: (Int, Int) -> Unit,
     private val say: (String) -> Unit,
-    private val awareness: ScreenAwareness = HeuristicScreenAwareness()
+    private val awareness: ScreenAwareness = HeuristicScreenAwareness(),
+    /** Создать клубок с центром в точке экрана (окно клубка делает сервис). */
+    private val makeBall: ((Float, Float) -> YarnBall)? = null
 ) : Choreographer.FrameCallback {
+
+    // ---- клубок ----
+    var ball: YarnBall? = null
+    private var ballPlays = 0
+    private var ballBoredUntil = 0L
+    private var ballPlanAt = 0L
+    private var ballTouchSeen = 0L
+    // ---- тряска на руках ----
+    private var carryVY = 0f
+    private var shakeE = 0f
+    private var shakeHard = 0f
+    private var gentle = 0f
 
     private class Step(
         var ms: Long,
@@ -189,6 +203,7 @@ class FoxBrain(
         checkLongPress()
 
         if (touching && mode != Mode.AUTO) lookScreen(lastFX, lastFY)
+        watchBall(now)
         when (mode) {
             Mode.CARRY -> updateCarry(dt)
             Mode.PET -> updatePet(dt, now)
@@ -244,6 +259,7 @@ class FoxBrain(
     private val happiness get() = (0.45f * affection + 0.35f * (1f - boredom) + 0.2f * energy).coerceIn(0f, 1f)
 
     private fun relax() {
+        view.purr = 0f
         view.smoothing = 10f
         view.targetSx = 1f; view.targetSy = 1f; view.targetTilt = 0f
         view.eyes = 0; view.breath = 1f
@@ -503,10 +519,78 @@ class FoxBrain(
     // Выбор занятия
     // =====================================================================
 
+    // ---------- клубок ----------
+
+    private fun wantsBall(now: Long): Boolean {
+        val b = ball ?: return false
+        return !tired && !b.held && energy > 0.12f && now > ballBoredUntil && now - b.lastTouch < 90_000
+    }
+
+    /** Следит глазами за клубком; брошенный клубок — сигнал бросить всё и бежать за ним. */
+    private fun watchBall(now: Long) {
+        val b = ball ?: return
+        if (mode != Mode.AUTO || sleeping) return
+        if (b.moving) lookScreen(b.cx, b.cy)
+        if (b.lastTouch != ballTouchSeen && !b.held) {
+            ballTouchSeen = b.lastTouch
+            if (now - ballPlanAt > 1500 && !view.rigBusy && now > ballBoredUntil) interrupt()
+        }
+    }
+
+    private fun planBall() {
+        val b = ball ?: return
+        val now = SystemClock.uptimeMillis()
+        ballPlanAt = now
+        // встать сбоку от клубка, лапы на уровне его низа
+        val side = if (b.cx < foxCX) 1f else -1f
+        val tx = b.cx - petW / 2f + side * petW * 0.34f
+        val ty = b.bottom - petH * 0.97f
+        val d = hypot(tx - x, ty - y)
+        if (d > petW * 0.22f) {
+            val run = d > petW * 1.2f || b.moving
+            if (!b.moving && Random.nextFloat() < 0.35f) queue += wiggle(Random.nextLong(500, 900))   // крадётся, вертит попой
+            queue += hold(0) { view.expression = if (b.moving) "excited" else "curious" }
+            val maxHop = petW * if (run) 0.95f else 0.55f
+            val k = min(1f, maxHop / d)
+            queue += hop(x + (tx - x) * k, y + (ty - y) * k, run)
+            return
+        }
+        queue += turn(b.cx - foxCX)
+        var kicked = false
+        queue += Step(520, onStart = { view.crouch = 0f; view.expression = "excited"; lookScreen(b.cx, b.cy); view.rigImpulse("bat") }, onUpdate = { u ->
+            if (u >= 0.3f && !kicked) {
+                kicked = true
+                val dir = if (b.cx >= foxCX) 1f else -1f
+                b.kick(dir * (380f + Random.nextFloat() * 620f) * density, (Random.nextFloat() - 0.5f) * 500f * density)
+            }
+        })
+        ballPlays++
+        boredom = (boredom - 0.06f).coerceAtLeast(0f)
+        energy -= 0.006f
+        if (Random.nextFloat() < 0.3f) queue += bounce(0.14f, 480)
+        queue += wagBurst(500, 16f)
+        if (ballPlays % 6 == 0) {
+            // наигрался: доволен, умывается и отдыхает от клубка
+            ballBoredUntil = now + 20_000
+            queue += pose("happy", 1100) { view.expression = "happy"; view.lookAtUser() }
+            if (view.rigged) queue += groom()
+            queue += settle()
+        }
+    }
+
+    /** Громкость изменилась: ушки на звук. */
+    fun onVolume(up: Boolean, level: Float) {
+        if (!view.rigged) return
+        if (sleeping) { if (up && level > 0.9f) view.rigImpulse("flick"); return }
+        view.rigImpulse(if (up) "listenR" else "listenL")
+        if (up && level >= 0.99f) view.rigImpulse("startle")
+        if (!up && level <= 0.01f) view.rigImpulse("flick")
+    }
+
     private fun planNext() {
         when (mode) {
             Mode.CHASE -> planChase()
-            Mode.AUTO -> if (sleeping) planSleep() else planAuto()
+            Mode.AUTO -> if (sleeping) planSleep() else if (wantsBall(SystemClock.uptimeMillis())) planBall() else planAuto()
             else -> {}
         }
         if (queue.isEmpty()) queue += hold(300)
@@ -987,6 +1071,7 @@ class FoxBrain(
         // прижимается к руке
         view.targetTilt = ((lastFX - foxCX) / petW * 10f).coerceIn(-8f, 8f)
         view.wagAmp = 10f; view.wagMs = 900; view.breath = 1.4f
+        view.purr = if (now - petStart > 700) 1f else 0f      // мурчит, сердечки
         // от удовольствия «месит» лапками, как котёнок: то одной, то другой
         if (view.rigged && now - petStart > 1200 && now - lastKnead > 520) {
             lastKnead = now; stepLeft = !stepLeft
@@ -1001,6 +1086,7 @@ class FoxBrain(
 
     private fun endPet() {
         mode = Mode.AUTO
+        view.purr = 0f
         queue.clear()
         if (sleeping) return
         queue += slowBlink()
@@ -1018,6 +1104,7 @@ class FoxBrain(
         mode = Mode.CARRY
         carryStart = now
         carryVX = 0f; swing = 0f; swingV = 0f
+        carryVY = 0f; shakeE = 0f; shakeHard = 0f; gentle = 0f
         if (view.rigged) {
             // за шкирку: тело вытянулось и поджало лапки, уши и хвост болтаются по инерции
             if (!view.isRigFrame) view.setFrame("idle", 160)
@@ -1037,7 +1124,19 @@ class FoxBrain(
         val vx = (nx - x) / max(dt, 0.001f)
         val ax = (vx - carryVX) / max(dt, 0.001f)
         carryVX = vx
-        x = nx; y += (ty - y) * k
+        val ny = y + (ty - y) * k
+        val vy = (ny - y) / max(dt, 0.001f)
+        val ay = (vy - carryVY) / max(dt, 0.001f)
+        carryVY = vy
+        x = nx; y = ny
+        // трясут: аккуратное покачивание — мурчит, сильная тряска — кружится голова, дальше — обморок
+        val an = hypot(ax, ay) / petW
+        shakeE += (an - shakeE) * (1f - exp(-dt / 0.45f))
+        if (shakeE > 90f) shakeHard += dt else shakeHard = max(0f, shakeHard - dt * 0.4f)
+        if (shakeE in 4f..45f) gentle += dt else gentle = max(0f, gentle - dt * 2f)
+        view.purr = if (gentle > 0.8f && shakeHard < 0.2f) 1f else 0f
+        if (view.purr > 0f) view.expression = "content"
+        if (shakeHard > 0.6f) { view.expression = null; if (!view.rigBusy) view.rigImpulse("dizzy") }
         swingV += (-60f * swing - 7f * swingV - ax * 0.0025f) * dt
         swing = (swing + swingV * dt).coerceIn(-28f, 28f)
         view.targetTilt = swing
@@ -1048,6 +1147,19 @@ class FoxBrain(
     private fun endCarry(now: Long) {
         mode = Mode.AUTO
         queue.clear()
+        view.purr = 0f
+        if (view.rigged && shakeHard > 1.0f) {
+            // перестарались: плюх — и в обморок, потом очнётся и отряхнётся
+            queue += Step(200, onStart = { view.smoothing = 22f; view.targetTilt = 0f; view.expression = null }, onUpdate = { u ->
+                view.lift = 0.08f * (1f - u * u)
+                if (u >= 1f) { view.lift = 0f; view.puff(); view.stretch = 0f }
+            })
+            queue += Step(5000, onStart = { view.rigImpulse("faint") })
+            queue += pose("sad", 1400) { view.expression = "annoyed"; view.lookAtUser() }
+            queue += settle()
+            affection -= 0.03f
+            return
+        }
         // плюх — приземлился
         queue += Step(200, onStart = { view.smoothing = 22f; view.targetTilt = 0f }, onUpdate = { u ->
             view.lift = 0.08f * (1f - u * u)
@@ -1127,6 +1239,16 @@ class FoxBrain(
         if (mode != Mode.AUTO) return
         if (sleeping) { wake(); return }
         interrupt()
+        val mk = makeBall
+        if (ball == null && mk != null) {
+            // достал клубок и подкинул его
+            val b = mk(foxCX + view.facing * petW * 0.55f, y + petH * 0.8f)
+            ball = b
+            ballPlays = 0; ballBoredUntil = 0L
+            queue += bounce(0.18f, 520)
+            queue += Step(0, onStart = { b.kick(view.facing * 520f * density, (Random.nextFloat() - 0.5f) * 300f * density) })
+            return
+        }
         queue += bounce(0.24f, 650)
         queue += flipTurn(); queue += flipTurn()
         queue += wagBurst(1200, 18f)

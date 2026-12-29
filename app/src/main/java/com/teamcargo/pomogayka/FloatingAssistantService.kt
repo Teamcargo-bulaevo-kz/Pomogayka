@@ -220,8 +220,10 @@ class FloatingAssistantService : Service() {
                     params.x = nx; params.y = ny
                     try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
                 },
-                say = { text -> showMessage(text, 3000L) }
+                say = { text -> showMessage(text, 3000L) },
+                makeBall = { cx, cy -> YarnBall(this, windowManager, cx, cy) { brain?.ball = null } }
             ).also { it.start() }
+            registerVolume()
             return
         }
         handler.postDelayed(wanderTask, 4500L)
@@ -379,7 +381,32 @@ class FloatingAssistantService : Service() {
         hint = null
     }
 
+    // громкость: лисёнок поворачивает ушки на звук
+    private var lastVolume = -1
+    private var volumeRegistered = false
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            val v = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            if (lastVolume >= 0 && v != lastVolume) brain?.onVolume(v > lastVolume, v.toFloat() / max)
+            lastVolume = v
+        }
+    }
+
+    private fun registerVolume() {
+        if (volumeRegistered) return
+        val f = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(volumeReceiver, f, Context.RECEIVER_EXPORTED)
+            else registerReceiver(volumeReceiver, f)
+            volumeRegistered = true
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
+        if (volumeRegistered) try { unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
+        brain?.ball?.remove()
         handler.removeCallbacks(timerTask)
         handler.removeCallbacks(blinkTask)
         handler.removeCallbacks(wanderTask)

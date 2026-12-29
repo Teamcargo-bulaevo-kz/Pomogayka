@@ -87,6 +87,27 @@ class FoxRig {
     var pawHold = 0f
     /** Дополнительный поворот головы без инерции (−1..1) — им вид ведёт разворот «головой вперёд». */
     var extraYaw = 0f
+    /** Мурчит от удовольствия 0..1: глаза-щёлочки, тело мелко вибрирует, вылетают сердечки. */
+    var purr = 0f
+    /** Сейчас в обмороке или кружится голова — хозяину не стоит запускать другие действия. */
+    val busy get() = faintT >= 0f || dizzyT >= 0f
+
+    private var dizzyT = -1f
+    private var faintT = -1f
+    private var faintSide = 1f
+    private var faintShook = false
+    private var batT = -1f
+    private val purrS = Spring(0f, 30f, 1f)
+    private var purrBuzz = 0f
+    private var swirl = 0f          // глаза-спирали
+    private var stars = 0f          // звёздочки вокруг головы
+    private var figTilt = 0f        // наклон всей фигуры (обморок), градусы
+    private var figCos = 1f
+    private var figSin = 0f
+    private var figSq = 1f
+    private var tongue = 0f
+    private var nextHeart = 0f
+    private val hearts = ArrayList<FloatArray>()   // x, y, vx, vy, возраст, жизнь, размер
 
     // ------------------------------------------------------------------ пружины
     private val yaw = Spring(0f, 28f, 0.9f)
@@ -130,6 +151,8 @@ class FoxRig {
     private var listenT = -1f
     private var listenSide = 1f
     private var prevVY = 0f
+    private var crouch2 = 0f
+    private var crouchExtra = 0f
 
     // ------------------------------------------------------------------ состояние жизни
     private var time = 0f
@@ -201,7 +224,17 @@ class FoxRig {
             "listenR" -> { listenT = 0f; listenSide = 1f; earR.velocity -= 240f }
             "stepL" -> { pawUp.velocity += 230f; pawCurl.velocity += 260f }
             "stepR" -> { pawBUp.velocity += 230f; pawBCurl.velocity += 260f }
+            "dizzy" -> if (faintT < 0f) dizzyT = 0f
+            "faint" -> { faintT = 0f; dizzyT = -1f; faintSide = if (Random.nextBoolean()) 1f else -1f; faintShook = false }
+            "bat" -> { batT = 0f; waveT = -1f; groomT = -1f }
+            "heart" -> spawnHeart()
+            "hearts" -> repeat(4) { spawnHeart() }
         }
+    }
+
+    private fun spawnHeart() {
+        if (hearts.size > 12) return
+        hearts += floatArrayOf(rnd(205f, 265f), rnd(95f, 135f), rnd(-12f, 22f), rnd(-75f, -50f), 0f, rnd(1.4f, 2.0f), rnd(0.8f, 1.15f))
     }
 
     private fun flickEar(left: Boolean) {
@@ -311,6 +344,82 @@ class FoxRig {
             if (lick) mo = max(mo, 0.18f + 0.16f * (0.5f + 0.5f * sin(t * 2f * PI.toFloat() * 3f)))
             if (t > 4.1f) groomT = -1f
         }
+        // --- бьёт лапкой по клубку: замах, удар сверху вниз, лапа возвращается
+        if (batT >= 0f) {
+            batT += dt
+            val t = batT
+            val up = when { t < 0.14f -> smooth(t / 0.14f); t < 0.24f -> 1f - 1.4f * smooth((t - 0.14f) / 0.1f); t < 0.5f -> -0.4f * (1f - smooth((t - 0.24f) / 0.26f)); else -> 0f }
+            pup = max(0f, 22f * up)
+            pa = max(pa, 58f * up); pe = 44f * max(0f, up); pc = -20f * up
+            pi += 0.12f * max(0f, up)
+            if (t > 0.5f) batT = -1f
+        }
+        // --- мурчит: блаженно жмурится, ушки расслаблены, голова склонена, тело мелко вибрирует
+        purrS.target = purr.coerceIn(0f, 1f)
+        val pr = purrS.value
+        if (pr > 0.01f) {
+            lid = max(lid, 0.88f * pr); low = max(low, 0.5f * pr); ear += 12f * pr; ro += 6f * pr
+            br += 0.1f * pr; mo = max(mo, 0f)
+            tailAmp.target = max(tailAmp.target, 9f * pr); tailHzTarget = min(tailHzTarget, 0.7f)
+            breathRateTarget = min(breathRateTarget, 0.26f)
+            nextHeart -= dt * pr
+            if (nextHeart <= 0f) { spawnHeart(); nextHeart = rnd(0.7f, 1.3f) }
+        }
+        purrBuzz = sin(time * 2f * PI.toFloat() * 23f) * 0.55f * pr
+        // --- кружится голова: глаза-спирали, голова ходит по кругу, звёздочки, шатается
+        var sw = 0f; var st = 0f; var tilt = 0f; var tg = 0f; var dizzyYaw = 0f; var squash = 1f
+        if (dizzyT >= 0f) {
+            dizzyT += dt
+            val t = dizzyT
+            val k = when { t < 0.25f -> t / 0.25f; t < 2.2f -> 1f; else -> max(0f, 1f - (t - 2.2f) / 0.5f) }
+            val w = t * 2f * PI.toFloat() * 1.25f
+            dizzyYaw = 0.38f * k * sin(w); pi += 0.22f * k * cos(w); ro += 9f * k * sin(w + 0.6f)
+            tilt = 6f * k * sin(w * 0.5f)
+            sw = k; st = k
+            lid = max(lid, 0.2f * k); ear += 20f * k; mo = max(mo, 0.14f * k); br -= 0.2f * k
+            if (t > 2.7f) dizzyT = -1f
+        }
+        // --- обморок: пошатался, плюх на бок, звёздочки, полежал, очнулся и отряхнулся
+        if (faintT >= 0f) {
+            faintT += dt
+            val t = faintT
+            val w = t * 2f * PI.toFloat() * 1.4f
+            when {
+                t < 0.8f -> { val k = t / 0.8f
+                    dizzyYaw = 0.4f * sin(w); pi += 0.2f * cos(w); ro += 10f * sin(w + 0.6f)
+                    tilt = faintSide * 9f * k * sin(t * 2f * PI.toFloat() * 2.2f); sw = 1f; st = k; ear += 20f * k; mo = max(mo, 0.14f) }
+                t < 3.3f -> { // падает с ускорением, отскакивает и лежит
+                    val ft = t - 0.8f
+                    val f = min(1f, ft / 0.32f)
+                    val b = if (ft > 0.32f) exp(-7f * (ft - 0.32f)) * abs(sin((ft - 0.32f) * 16f)) else 0f
+                    tilt = faintSide * (10f * f * f - 3f * b); squash = 1f - 0.1f * f * f + 0.06f * b
+                    crouch2 = 1.2f * f
+                    lid = max(lid, if (ft > 0.25f) 1f else 0.4f); sw = if (ft > 0.25f) 0f else 1f
+                    st = 1f; ear += 30f; mo = max(mo, 0.28f); tg = if (ft > 0.4f) 1f else 0f; pi += 0.45f * f; ro += faintSide * 14f * f; br -= 0.3f
+                    breathRateTarget = 0.5f }
+                t < 4.1f -> { val u = smooth((t - 3.3f) / 0.8f)  // очнулся: встаёт, ещё немного в звёздочках
+                    tilt = faintSide * 10f * (1f - u); crouch2 = 1.2f * (1f - u); squash = 1f - 0.1f * (1f - u)
+                    lid = max(lid, 0.5f * (1f - u)); st = 1f - u; ear += 30f * (1f - u); br += 0.4f * u }
+                else -> { if (!faintShook) { faintShook = true; shakeT = 0f }; if (t > 4.9f) faintT = -1f }
+            }
+        }
+        swirl += (sw - swirl) * min(1f, dt * 10f)
+        stars += (st - stars) * min(1f, dt * 6f)
+        tongue += (tg - tongue) * min(1f, dt * 8f)
+        figTilt += (tilt - figTilt) * min(1f, dt * 30f)
+        val fa = figTilt * PI.toFloat() / 180f
+        figCos = cos(fa); figSin = sin(fa)
+        figSq += (squash - figSq) * min(1f, dt * 25f)
+        crouchExtra = crouch2; crouch2 = 0f
+        // сердечки всплывают, покачиваясь
+        val hi = hearts.iterator()
+        while (hi.hasNext()) {
+            val h = hi.next()
+            h[4] += dt
+            h[0] += (h[2] + 14f * sin(h[4] * 5f + h[6] * 7f)) * dt; h[1] += h[3] * dt
+            if (h[4] > h[5]) hi.remove()
+        }
+
         pawAng.target = pa
         pawCurl.target = pc
         pawElbow.target = pe
@@ -345,7 +454,7 @@ class FoxRig {
 
         // голова: часть поворота к цели взгляда + живой шум
         val n1 = noise(time * 0.35f); val n2 = noise(time * 0.29f + 7f); val n3 = noise(time * 0.41f + 3f)
-        yaw.target = gx * 0.55f + n1 * 0.06f + shakeYaw * 0.9f
+        yaw.target = gx * 0.55f + n1 * 0.06f + shakeYaw * 0.9f + dizzyYaw
         pitch.target = pi + gy * 0.35f + n2 * 0.05f
         roll.target = ro + n3 * 1.6f + shakeYaw * 10f
         if (shakeT >= 0f) { yaw.stiffness = 400f } else yaw.stiffness = 28f
@@ -404,7 +513,7 @@ class FoxRig {
         tailPhase = (tailPhase + dt * tailHz * 2f * PI.toFloat()) % (2f * PI.toFloat() * 100f)
 
         // --- тело в движении: присед/вытягивание и инерция (перекрывающееся действие)
-        crouchS.target = crouch.coerceIn(0f, 1.2f)
+        crouchS.target = max(crouch, crouchExtra).coerceIn(0f, 1.2f)
         stretchS.target = stretch.coerceIn(0f, 1.2f)
         val dvx = (motionVX - prevVX).coerceIn(-1500f, 1500f)
         val dvy = (motionVY - prevVY).coerceIn(-1500f, 1500f)
@@ -430,7 +539,7 @@ class FoxRig {
     }
 
     private val springs = listOf(yaw, pitch, roll, lean, earL, earR, lidL, lidR, lower, brow, sad, lookX, lookY, pupil, mouth, tailBase, tailAmp, pawL, pawR,
-        crouchS, stretchS, lagX, lagY, tailDrag, pawAng, pawCurl, pawElbow, pawUp, pawBAng, pawBCurl, pawBElbow, pawBUp)
+        crouchS, stretchS, lagX, lagY, tailDrag, pawAng, pawCurl, pawElbow, pawUp, pawBAng, pawBCurl, pawBElbow, pawBUp, purrS)
 
     // ------------------------------------------------------------------ геометрия
     private val tmp = FloatArray(2)
@@ -441,7 +550,7 @@ class FoxRig {
         var dx = 0f; var dy = 0f
         val chest = exp(-((x - 178f) * (x - 178f)) / (2f * 75f * 75f) - ((y - 285f) * (y - 285f)) / (2f * 50f * 50f))
         dx += (x - 178f) * 0.04f * breath * chest
-        dy += -breath * 2.6f * h.pow(1.3f)
+        dy += -breath * 2.6f * h.pow(1.3f) + purrBuzz * h
         dx += lean.value * 12f * h * h
         if (y > 325f) {
             val gl = gauss(x - 145f, y - 378f, 24f)
@@ -536,7 +645,7 @@ class FoxRig {
         val ca = cos(a); val sa = sin(a)
         val rx = cx + (nx - cx) * ca - (ny - cy) * sa
         val ry = cy + (nx - cx) * sa + (ny - cy) * ca
-        out[0] = rx + neckOff[0] + lagX.value * 0.5f; out[1] = ry + neckOff[1] - breath * 0.9f + lagY.value * 0.5f
+        out[0] = rx + neckOff[0] + lagX.value * 0.5f; out[1] = ry + neckOff[1] - breath * 0.9f + lagY.value * 0.5f + purrBuzz * 0.5f
     }
 
     private fun earWarp(left: Boolean, x: Float, y: Float, out: FloatArray) {
@@ -622,6 +731,7 @@ class FoxRig {
         var k = 0
         for (r in 0..l.meshH) for (c in 0..l.meshW) {
             warp(l.x + l.w * c / l.meshW, l.y + l.h * r / l.meshH, tmp)
+            fig(tmp)
             v[k++] = tmp[0]; v[k++] = tmp[1]
         }
     }
@@ -651,6 +761,48 @@ class FoxRig {
             drawLimb(c, PAW_B, raised(pawBAng.value, pawBElbow.value, pawBUp.value), shadowB, alpha)
             fillMesh(PAW) { x, y, o -> pawWarp(x, y, o) }
             drawLimb(c, PAW, raised(pawAng.value, pawElbow.value, pawUp.value), shadowA, alpha)
+        }
+        drawStars(c, alpha)
+        drawHearts(c, alpha)
+    }
+
+    private fun drawStars(c: RigCanvas, alpha: Float) {
+        if (stars < 0.02f) return
+        headWarp(172f, 70f, tmp); fig(tmp)
+        val ox = tmp[0]; val oy = tmp[1]
+        for (i in 0 until 3) {
+            val a = time * 3.6f + i * 2f * PI.toFloat() / 3f
+            val depth = 0.75f + 0.25f * sin(a)
+            val x = ox + cos(a) * 92f; val y = oy + sin(a) * 20f
+            val r = 11f * depth * (0.6f + 0.4f * stars)
+            val p = FloatArray(20)
+            for (k in 0 until 10) {
+                val t = -PI.toFloat() / 2f + k * PI.toFloat() / 5f + time * 2f
+                val rr = if (k % 2 == 0) r else r * 0.45f
+                p[k * 2] = x + cos(t) * rr; p[k * 2 + 1] = y + sin(t) * rr
+            }
+            val a8 = (alpha * stars * 255).toInt()
+            c.fillPolygon(p, (a8 shl 24) or 0xFFD54A)
+            c.strokePolyline(p.copyOf(22).also { it[20] = p[0]; it[21] = p[1] }, 1.4f, ((a8 * 0.8f).toInt() shl 24) or 0xC9861A)
+        }
+    }
+
+    private fun drawHearts(c: RigCanvas, alpha: Float) {
+        for (h in hearts) {
+            val u = h[4] / h[5]
+            val a = (if (u < 0.2f) u / 0.2f else 1f - smooth((u - 0.4f) / 0.6f)) * alpha
+            val s = h[6] * (7f + 5f * smooth(u * 3f))
+            val n = 24
+            val p = FloatArray(n * 2)
+            for (k in 0 until n) {
+                val t = k * 2f * PI.toFloat() / n
+                val st = sin(t)
+                p[k * 2] = h[0] + s * 0.062f * 16f * st * st * st
+                p[k * 2 + 1] = h[1] - s * 0.062f * (13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t))
+            }
+            val a8 = (a * 255).toInt()
+            c.fillPolygon(p, (a8 shl 24) or 0xFF6F91)
+            c.fillPolygon(ellipse(h[0] - s * 0.38f, h[1] - s * 0.42f, s * 0.18f, s * 0.13f, 10), ((a8 * 0.75f).toInt() shl 24) or 0xFFFFFF)
         }
     }
 
@@ -692,11 +844,26 @@ class FoxRig {
         val hx = cx + (h[0] - cx) * fore + lx * 0.18f; val hy = h[1] + ly * 0.15f
         val hr = h[2] * (0.92f + 0.08f * pu)
         val a8 = (alpha * 255).toInt()
-        c.fillPolygon(warpPoly(ellipse(hx, hy, hr * 1.9f, hr * 1.7f, 16)), ((a8 * 0.16f).toInt() shl 24) or 0xFFFFFF)
-        c.fillPolygon(warpPoly(ellipse(hx, hy, hr, hr * 0.92f, 16)), ((a8 * 0.96f).toInt() shl 24) or 0xFFFFFF)
+        if (swirl > 0.02f) {
+            // глаза-спирали: закручиваются, пока кружится голова
+            c.fillPolygon(warpPoly(ellipse(cx, cy, rx * fore + 1f, ry + 1f, 28)), ((a8 * 0.92f * swirl).toInt() shl 24) or 0xFFF3E6)
+            val n = 46
+            val sp = FloatArray(n * 2)
+            val rot = time * 9f * (if (right) 1f else -1f)
+            for (i in 0 until n) {
+                val u = i / (n - 1f)
+                val ang = rot + u * 2.6f * 2f * PI.toFloat()
+                val r = u * 0.86f
+                sp[i * 2] = cx + cos(ang) * r * rx * fore; sp[i * 2 + 1] = cy + sin(ang) * r * ry
+            }
+            c.strokePolyline(warpPoly(sp), 2.6f, ((a8 * swirl).toInt() shl 24) or 0x3A2018)
+        }
+        val hk = 1f - swirl
+        c.fillPolygon(warpPoly(ellipse(hx, hy, hr * 1.9f, hr * 1.7f, 16)), ((a8 * 0.16f * hk).toInt() shl 24) or 0xFFFFFF)
+        c.fillPolygon(warpPoly(ellipse(hx, hy, hr, hr * 0.92f, 16)), ((a8 * 0.96f * hk).toInt() shl 24) or 0xFFFFFF)
         // второй, маленький отражённый блик снизу с другой стороны
         val sx2 = cx - (hx - cx) * 0.55f; val sy2 = cy + (cy - hy) * 0.9f + ry * 0.25f
-        c.fillPolygon(warpPoly(ellipse(sx2, sy2, hr * 0.5f, hr * 0.38f, 12)), ((a8 * 0.42f).toInt() shl 24) or 0xFFF4E6)
+        c.fillPolygon(warpPoly(ellipse(sx2, sy2, hr * 0.5f, hr * 0.38f, 12)), ((a8 * 0.42f * hk).toInt() shl 24) or 0xFFF4E6)
         c.popClip()
 
         // веки
@@ -744,14 +911,14 @@ class FoxRig {
     }
 
     private fun drawMouth(c: RigCanvas, alpha: Float) {
-        val m = mouth.value
+        val m = max(mouth.value, 0.3f * tongue)
         if (m < 0.03f) return
         val n = LIP.size / 2
         val top = FloatArray(n * 2); val bot = FloatArray(n * 2)
         for (i in 0 until n) {
             val x = LIP[i * 2]; val y = LIP[i * 2 + 1]
-            headWarp(x, y, tmp); top[i * 2] = tmp[0]; top[i * 2 + 1] = tmp[1]
-            headWarp(x, y + 1.6f, tmp); bot[i * 2] = tmp[0]; bot[i * 2 + 1] = tmp[1]
+            headWarp(x, y, tmp); fig(tmp); top[i * 2] = tmp[0]; top[i * 2 + 1] = tmp[1]
+            headWarp(x, y + 1.6f + 9f * tongue, tmp); fig(tmp); bot[i * 2] = tmp[0]; bot[i * 2 + 1] = tmp[1]
         }
         val poly = concatRev(top, bot)
         val a = (min(1f, m * 6f) * alpha * 255).toInt() shl 24
@@ -763,6 +930,15 @@ class FoxRig {
         val bottomY = bot[mid * 2 + 1]
         val tr = 6f + 7f * min(1f, m)
         c.fillPolygon(ellipse(cxm, bottomY - tr * 0.35f, tr * 1.25f, tr * 0.8f, 16), a or 0xE07A86)
+        c.popClip()
+        if (tongue > 0.05f) {
+            // язычок высунулся набок — классическое «отключился»
+            val ta = ((tongue * alpha * 255).toInt() shl 24)
+            val tx = cxm + 4f; val ty = bottomY + 3f * tongue
+            c.fillPolygon(ellipse(tx, ty, 6.5f, 8f * tongue, 16), ta or 0xE86F80)
+            c.strokePolyline(floatArrayOf(tx, ty - 6f * tongue, tx + 0.5f, ty + 3f * tongue), 1.2f, ((tongue * alpha * 150).toInt() shl 24) or 0xB04050)
+        }
+        c.pushClip(poly)
         if (m > 0.2f) {
             val l = 5; val r = n - 6
             val fl = 3.5f + 2f * min(1f, m)
@@ -779,8 +955,14 @@ class FoxRig {
     private fun warpPoly(p: FloatArray): FloatArray {
         val out = FloatArray(p.size)
         var i = 0
-        while (i < p.size) { headWarp(p[i], p[i + 1], tmp); out[i] = tmp[0]; out[i + 1] = tmp[1]; i += 2 }
+        while (i < p.size) { headWarp(p[i], p[i + 1], tmp); fig(tmp); out[i] = tmp[0]; out[i + 1] = tmp[1]; i += 2 }
         return out
+    }
+    /** Наклон всей фигуры вокруг точки опоры между лапами (обморок). */
+    private fun fig(p: FloatArray) {
+        if (figSin == 0f && figSq == 1f) return
+        val dx = (p[0] - 180f) * (2f - figSq); val dy = (p[1] - 392f) * figSq
+        p[0] = 180f + dx * figCos - dy * figSin; p[1] = 392f + dx * figSin + dy * figCos
     }
     private fun put(a: FloatArray, i: Int, x: Float, y: Float) { a[i * 2] = x; a[i * 2 + 1] = y }
     private fun concatRev(a: FloatArray, b: FloatArray): FloatArray {

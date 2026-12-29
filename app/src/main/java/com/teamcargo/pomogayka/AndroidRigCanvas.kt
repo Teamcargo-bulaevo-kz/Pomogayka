@@ -8,11 +8,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import com.teamcargo.pomogayka.rig.Coat
 import com.teamcargo.pomogayka.rig.RigCanvas
 import com.teamcargo.pomogayka.rig.RigData
 
 /** Отрисовка рига на Android: слои натягиваются на сетки через Canvas.drawBitmapMesh. */
-class AndroidRigCanvas(res: Resources) : RigCanvas {
+class AndroidRigCanvas(res: Resources, coatId: String? = null) : RigCanvas {
     private val bitmaps: List<Bitmap?>
     private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -33,7 +34,19 @@ class AndroidRigCanvas(res: Resources) : RigCanvas {
             "lid_l" to R.drawable.rig_lid_l, "lid_r" to R.drawable.rig_lid_r,
             "sleep" to R.drawable.rig_sleep, "paw" to R.drawable.rig_paw, "paw_b" to R.drawable.rig_paw_b
         )
-        bitmaps = RigData.LAYERS.map { l -> ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) } }
+        val coat = Coat.byId(coatId)
+        bitmaps = RigData.LAYERS.map { l ->
+            val b = ids[l.name]?.let { BitmapFactory.decodeResource(res, it, opts) }
+            if (b == null || coat.id == "fire") b else {
+                // перекраска окраса: один раз при загрузке
+                val m = b.copy(Bitmap.Config.ARGB_8888, true)
+                val px = IntArray(m.width * m.height)
+                m.getPixels(px, 0, m.width, 0, 0, m.width, m.height)
+                Coat.apply(coat, l.name, px)
+                m.setPixels(px, 0, m.width, 0, 0, m.width, m.height)
+                m
+            }
+        }
         ready = bitmaps.all { it != null }
     }
 

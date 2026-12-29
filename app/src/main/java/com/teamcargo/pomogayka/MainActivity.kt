@@ -54,6 +54,27 @@ class MainActivity : Activity() {
         }
         updateCharButton()
         root.addView(charButton)
+        // окрас: перекрашивает лисёнка без новых рисунков
+        val coatButton = Button(this)
+        fun updateCoatButton() {
+            coatButton.text = "Окрас: " + com.teamcargo.pomogayka.rig.Coat.byId(prefs.getString("fox_coat", null)).title
+        }
+        coatButton.setOnClickListener {
+            val list = com.teamcargo.pomogayka.rig.Coat.STYLES
+            val current = list.indexOf(com.teamcargo.pomogayka.rig.Coat.byId(prefs.getString("fox_coat", null)))
+            prefs.edit().putString("fox_coat", list[(current + 1) % list.size].id).apply()
+            updateCoatButton()
+            if (Settings.canDrawOverlays(this)) {
+                stopService(Intent(this, FloatingAssistantService::class.java))
+                startService(Intent(this, FloatingAssistantService::class.java))
+            }
+        }
+        updateCoatButton()
+        root.addView(coatButton)
+        root.addView(TextView(this).apply {
+            text = "Игры: дважды тапни лисёнка — достанет клубок. Клубок можно бросать пальцем, долгое нажатие убирает его. Гладь — мурчит. Возьми на руки (долгое нажатие) и аккуратно покачай — мурлычет, потряси сильно — закружится голова."
+            textSize = 13f; setTextColor(Color.rgb(110, 100, 92)); setPadding(0, 8, 0, 16)
+        })
         root.addView(TextView(this).apply {
             text = "Ласковый любит, когда гладят; любопытный изучает экран; игривый носится и охотится; соня много спит; стеснительный сначала отбегает, а потом подкрадывается. Привязанность растёт от ласки и игр и сохраняется."
             textSize = 13f; setTextColor(Color.rgb(100, 94, 88)); setPadding(0, 0, 0, 10)
