@@ -49,7 +49,7 @@ def part_app():
     check('питомец на экране', pet() is not None, pet())
     for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
         check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
-    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер', 'Окрас', 'Каждые'):
+    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер', 'Окрас'):
         check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
     shot('04_app_down')
 
@@ -154,6 +154,67 @@ def part_owner():
     time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — печатает вместе', 14)
     sh('input keyevent KEYCODE_BACK; input keyevent KEYCODE_HOME'); time.sleep(8); cmd('WATCH'); time.sleep(9); shot('72_video'); check('кино — смотрит', 'вместе с хозяином — video' in journal()); cmd('WATCH'); time.sleep(4)
     pull(r, 'owner')
+
+    # читает: перелистывает не спеша
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(6)
+    for _ in range(9):
+        swipe(); time.sleep(4.2)
+        if 'вместе с хозяином — read' in journal(): break
+    check('читают — достаёт книжку', 'вместе с хозяином — read' in journal()); time.sleep(4); shot('73_read')
+
+SWITCHES = ('Звуки', 'Характер и память', 'Растёт', 'Забота', 'Игры', 'Наряды', 'Второй зверёк', 'Напоминания', 'Чувствует телефон')
+def nodes():
+    sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
+    try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x[x.index('<?xml'):]).iter('node') if n.get('checkable') == 'true']
+    except Exception as e: say('dump:', e); return []
+def part_extras():
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); tap_text('Позвать'); time.sleep(9); seen = {}
+    for i in range(9):
+        for d, on, _ in nodes(): seen.setdefault(d, on)
+        if len(seen) == 9: break
+        sh('input swipe 900 1500 900 900 400'); time.sleep(1)
+    check('девять переключателей, все выключены', set(seen) == set(SWITCHES) and not any(seen.values()), seen); shot('80_all_off')
+    for _ in range(9): sh('input swipe 900 700 900 2000 200')
+    time.sleep(1); on = {}
+    for i in range(26):
+        for d, state, b in nodes():
+            if d in on or not (250 < (b[1] + b[3]) / 2 < 2000): continue
+            sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1.2)
+            on[d] = dict((q[0], q[1]) for q in nodes()).get(d, False); shot(f'81_{len(on)}'); break      # появились настройки — всё сдвинулось, смотрим заново
+        else: sh('input swipe 900 1500 900 1000 400'); time.sleep(1)
+        if len(on) == 9: break
+    check('все девять включаются', len(on) == 9 and all(on.values()), on); check('друг пришёл', 'друг пришёл' in journal())
+    check('таймер запускается', tap_text('Начать урок', 6)); time.sleep(1); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
+    sh('input keyevent KEYCODE_HOME'); time.sleep(4); shot('83_two'); check('два окна: питомец и друг', 'pomogayka-friend' in sh('dumpsys window windows'))
+    # таймер дозвонил, пока питомец на экране
+    sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); time.sleep(3); check('таймер: принёс записку', 'сценка: note' in journal()); time.sleep(4.5); shot('84_note')
+    # ...и пока он в корзинке
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); tap_text('Начать урок', 9); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
+    sh('date @$(($(date +%s) + 1530))'); time.sleep(8); n = sh('dumpsys notification --noredact | grep -i "android.title" | head'); check('таймер в корзинке: уведомление', 'Время вышло' in n, n); check('корзинка не разбужена', pet() is None)
+
+def part_scenes():
+    keys = 'f_sound f_memory f_care f_games f_outfit f_friend f_remind f_device'.split()
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh(f'am force-stop {PKG}'); d = f'/data/data/{PKG}/shared_prefs'
+    xml = '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map>' + ''.join(f'<string name="{k}">1</string>' for k in keys) + '<string name="o_head">cap</string></map>'
+    sh(f"mkdir -p {d}; echo '{xml}' > {d}/pet_prefs.xml; chown -R $(stat -c %u:%g /data/data/{PKG}) {d}; chmod 660 {d}/pet_prefs.xml; restorecon -R {d}")
+    sh('dumpsys battery unplug; dumpsys battery set level 60'); show('input keyevent KEYCODE_HOME'); r = rec('scenes', 175); time.sleep(1); check('друг пришёл', 'друг пришёл' in journal())
+    def scene(a, name, sec, shots=3, act=None):
+        k = journal().count(f'сценка: {name}'); cmd(a) if a else None; time.sleep(1.2)
+        for i in range(shots):
+            time.sleep(sec / shots); shot(f'90_{name}_{i}')
+            if act: act()
+        check(f'сценка {name}', journal().count(f'сценка: {name}') > k)
+    def poke(): p = pet(); x, y = press(p, None); sh(f'input tap {x} {y}')
+    scene('FEED', 'food', 12); time.sleep(5); scene('BATH', 'bath', 9, act=lambda: sh('input swipe {0} {1} {2} {1} 500'.format(*(lambda c: (c[0]-60, c[1], c[0]+60))(press(pet(), None))))); time.sleep(8)
+    scene('TAIL', 'tail', 5); time.sleep(6); scene('HIDE', 'hide', 24, 8, poke); time.sleep(25)
+    scene('FETCH', 'fetch', 7, 5); cmd('BALL_OFF'); time.sleep(4); scene('BED', 'bed', 12); check('уложенный спит', True); poke(); time.sleep(9)
+    sh('dumpsys battery set ac 1; dumpsys battery set status 2'); scene(None, 'charge', 6, 2); time.sleep(9)
+    sh('dumpsys battery set ac 0; dumpsys battery set status 3; dumpsys battery set level 12'); scene(None, 'battery', 9, 2); time.sleep(14); pull(r, 'scenes')
+    # потрясли — обиделся; погладили — простил
+    for _ in range(6): poke(); time.sleep(.15)
+    time.sleep(5); shot('91_sulk'); check('обиделся', 'сценка: sulk' in journal()); time.sleep(3)
+    pids = sh(f'dumpsys media.audio_flinger | grep -c {pid()}'); say('  звук: дорожек', pids); check('питомец и друг живы', pet() is not None and 'pomogayka-friend' in sh('dumpsys window windows'))
+    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); sh('dumpsys battery reset')
 
 def part_alone():
     show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []

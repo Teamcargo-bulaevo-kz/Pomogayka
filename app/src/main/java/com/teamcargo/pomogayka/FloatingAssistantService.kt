@@ -27,6 +27,12 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.animation.PropertyValuesHolder
 import android.widget.TextView
+import com.teamcargo.pomogayka.rig.Coat
+import com.teamcargo.pomogayka.rig.Feature
+import com.teamcargo.pomogayka.rig.Life
+import com.teamcargo.pomogayka.rig.Memory
+import com.teamcargo.pomogayka.rig.Options
+import com.teamcargo.pomogayka.rig.Voice
 import kotlin.random.Random
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -65,10 +71,11 @@ class FloatingAssistantService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false; screenUnlocked = false; screenOffAt = System.currentTimeMillis()
-                    brain?.onScreenOff() ?: setPetMood("sleep")
+                    brain?.onScreenOff() ?: setPetMood("sleep"); friend?.pause()
                 }
                 Intent.ACTION_SCREEN_ON -> { screenOn = true; screenUnlocked = false; if (brain == null) setPetMood("sleep") }
                 Intent.ACTION_USER_PRESENT -> {
+                    friend?.resume()
                     screenUnlocked = true; lastInteraction = System.currentTimeMillis()
                     val b = brain
                     if (b != null) b.onUnlock(if (screenOffAt > 0) System.currentTimeMillis() - screenOffAt else 0L) else setPetMood("idle")
@@ -93,10 +100,10 @@ class FloatingAssistantService : Service() {
                     }
                 }
             } else if (screenOn && screenUnlocked) {
-                brain?.att?.video(watchTogether || videoPlays(), android.os.SystemClock.uptimeMillis())
+                hear()
                 activeSeconds++
                 val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
-                if (!reminderShown && activeSeconds >= limit) showBreakPrompt()
+                if (!reminderShown && activeSeconds >= limit && opt.on(Feature.REMIND)) showBreakPrompt()
                 val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
                 // у лисёнка свой распорядок (FoxBrain), у остальных — простые настроения по таймеру
                 if (brain == null) when {
@@ -106,8 +113,87 @@ class FloatingAssistantService : Service() {
                     idleFor >= 5 -> setPetMood("idle")
                 }
             }
+            if (brain != null) everySecond()
             handler.postDelayed(this, 1000L)
         }
+    }
+
+    // =====================================================================
+    // Дополнения: всё выключено, пока не включат в приложении
+    // =====================================================================
+
+    private val store by lazy { PrefStore(prefs) }
+    private val opt by lazy { Options(store) }
+    private val life by lazy { Life(opt, Memory(store)) }
+    private var speaker: Speaker? = null
+    private var voice: Voice? = null
+    private var friendVoice: Voice? = null
+    private var friend: BuddyWindow? = null
+    private var ticks = 0
+
+    private fun everySecond() {
+        val now = System.currentTimeMillis(); val b = brain ?: return
+        life.second(now, screenOn && screenUnlocked && !b.inBasket)
+        bubble?.let { life.dress(it.art, now, reading = it.prop == "book") }
+        friend?.let { f -> f.buddy.rig.grow = 1f; if (opt.on(Feature.OUTFIT)) f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit(neck = if (opt.neck == "bow") "scarf" else "bow") else f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit() }
+        if (ticks++ % 600 == 0 && opt.on(Feature.DEVICE)) measureAir()
+        val quiet = b.att.quiet(android.os.SystemClock.uptimeMillis()) || !screenOn || speaker?.silent == true
+        voice?.hush = quiet; friendVoice?.hush = quiet
+    }
+
+    /** Переключатели действуют сразу, без перезапуска. */
+    private val onOption = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.startsWith("f_") || key.startsWith("o_") || key == "friend_pet" || key == "m_born") handler.post { if (bubble != null) applyOptions() }
+        if (key == "r_lesson_end" || key == "f_remind") handler.post { setAlarm(this) }
+    }
+
+    private fun applyOptions() {
+        val v = bubble ?: return; val b = brain ?: return
+        if (!v.cartoon) return
+        // голос
+        if (opt.on(Feature.SOUND)) {
+            if (voice == null) { val sp = Speaker(this); speaker = sp; voice = Voice(sp::play); friendVoice = Voice { d, vol -> sp.play(d, vol * 0.8f) }; v.art.noises.clear() }
+        } else if (voice != null) { voice = null; friendVoice = null; speaker?.stop(); speaker = null }
+        v.onArt = { dt, art -> voice?.update(dt, art) ?: art.noises.clear() }
+        // друг
+        val who = opt.friend(prefs.getString("pet", "fox") ?: "fox")
+        if (friend != null && (!opt.on(Feature.FRIEND) || friend?.buddy?.pet != who)) { friend?.remove(); friend = null }
+        if (opt.on(Feature.FRIEND) && friend == null && !b.inBasket) {
+            // второй такой же — другого окраса, чтобы не путать
+            val mine = prefs.getString("pet", "fox") ?: "fox"; var coat = prefs.getString(Coat.key(who), null)
+            if (who == mine) coat = Coat.list(who).firstOrNull { it.id != Coat.of(mine, coat).id }?.id ?: coat
+            val area = b.walkArea(); val left = b.groundX > area[2] / 2f
+            friend = BuddyWindow(this, windowManager, who, coat, petW, petH, petH - PetAvatarView.GROUND * petW, if (left) -petW * 0.7f else resources.displayMetrics.widthPixels + petW * 0.7f, b.groundY.coerceIn(area[1], area[3]),
+                area = { b.walkArea() }, look = { b.tell(it) }, onFrame = { dt, art -> friendVoice?.update(dt, art) ?: art.noises.clear() })
+            android.util.Log.i("Pomogayka", "друг пришёл: $who")
+        }
+        everySecond()
+    }
+
+    /** Время вышло, а питомца не видно: экран погашен или он в корзинке. Записку приносит уведомление. */
+    private fun timerInShade() {
+        opt.lessonEnd = 0L
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("pomogayka_timer", "Таймер на уроки", NotificationManager.IMPORTANCE_HIGH))
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka_timer") else Notification.Builder(this)
+        nm.notify(3, b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Время вышло! ⏰").setContentText("Ты молодец — отдохни").setAutoCancel(true).build())
+    }
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, i: Intent?) {
+            val lev = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: return; val max = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            if (lev >= 0) life.power(i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0, lev.toFloat() / max)
+        }
+    }
+
+    /** Давление воздуха, если в телефоне есть барометр: раз в десять минут, по нему видно, что погода портится. */
+    private fun measureAir() {
+        val sm = getSystemService(SENSOR_SERVICE) as android.hardware.SensorManager; val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PRESSURE) ?: return
+        val l = object : android.hardware.SensorEventListener {
+            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+            override fun onSensorChanged(e: android.hardware.SensorEvent) { sm.unregisterListener(this); life.pressure(System.currentTimeMillis(), e.values[0]) }
+        }
+        sm.registerListener(l, s, android.hardware.SensorManager.SENSOR_DELAY_NORMAL); handler.postDelayed({ sm.unregisterListener(l) }, 5_000)
     }
 
     private val blinkTask = object : Runnable {
@@ -165,7 +251,28 @@ class FloatingAssistantService : Service() {
         const val CALL = "com.teamcargo.pomogayka.CALL"
         /** Смотреть кино вместе: включить или выключить. */
         const val WATCH = "com.teamcargo.pomogayka.WATCH"
+        /** Дополнения: покормить, искупать, уложить, прятки, апорт, хвост, подать голос. */
+        const val FEED = "com.teamcargo.pomogayka.FEED"
+        const val BATH = "com.teamcargo.pomogayka.BATH"
+        const val BED = "com.teamcargo.pomogayka.BED"
+        const val HIDE = "com.teamcargo.pomogayka.HIDE"
+        const val FETCH = "com.teamcargo.pomogayka.FETCH"
+        const val TAIL = "com.teamcargo.pomogayka.TAIL"
+        const val VOICE = "com.teamcargo.pomogayka.VOICE"
+        /** Таймер на уроки дозвонил. */
+        const val TIMER = "com.teamcargo.pomogayka.TIMER"
         private const val SLEEPING = 2
+
+        /** Таймер на уроки сработает, даже если питомец спит в корзинке или телефон уснул. */
+        fun setAlarm(ctx: Context) {
+            val opt = Options(PrefStore(ctx.getSharedPreferences("pet_prefs", MODE_PRIVATE)))
+            val am = ctx.getSystemService(ALARM_SERVICE) as android.app.AlarmManager; val i = Intent(ctx, FloatingAssistantService::class.java).setAction(TIMER); val f = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(ctx, 22, i, f) else PendingIntent.getService(ctx, 22, i, f)
+            val at = opt.lessonEnd
+            if (at <= System.currentTimeMillis() || !opt.on(Feature.REMIND)) { am.cancel(pi); return }
+            // «будильник» — единственный вид, который телефон не откладывает
+            try { am.setAlarmClock(android.app.AlarmManager.AlarmClockInfo(at, PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), f)), pi) } catch (_: Exception) { am.set(android.app.AlarmManager.RTC_WAKEUP, at, pi) }
+        }
     }
 
     private val prefs get() = getSharedPreferences("pet_prefs", MODE_PRIVATE)
@@ -176,14 +283,35 @@ class FloatingAssistantService : Service() {
 
     private var watchTogether = false
 
-    /** Играет видео? Музыкальный плеер не считается, если экран не повёрнут набок. */
-    private fun videoPlays(): Boolean = try {
-        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-        val wide = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
-        am.isMusicActive && (wide || Build.VERSION.SDK_INT < 26 || am.activePlaybackConfigurations.any {
-            it.audioAttributes.usage.let { u -> u == android.media.AudioAttributes.USAGE_MEDIA || u == android.media.AudioAttributes.USAGE_UNKNOWN } &&
-                it.audioAttributes.contentType != android.media.AudioAttributes.CONTENT_TYPE_MUSIC })
-    } catch (_: Exception) { false }
+    private var heard = ""
+    /**
+     * Что слышно: звонок, видео или музыка. Телефон сообщает, какого рода звук играет; если программа этого не указала,
+     * подсказывают поворот экрана и род открытой программы. Сам звук не записывается.
+     */
+    private fun hear() {
+        val b = brain ?: return; val now = android.os.SystemClock.uptimeMillis(); val app = b.att.app
+        var call = false; var video = false; var music = false; var what = ""
+        try {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            call = am.mode == android.media.AudioManager.MODE_IN_CALL || am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+            val wide = resources.displayMetrics.let { it.widthPixels > it.heightPixels }; val watching = wide || app == "video" || app == "social"
+            if (am.isMusicActive) for (c in am.activePlaybackConfigurations) {
+                val u = c.audioAttributes.usage; val t = c.audioAttributes.contentType; what += "$u/$t "
+                if (u != android.media.AudioAttributes.USAGE_MEDIA && u != android.media.AudioAttributes.USAGE_UNKNOWN) continue
+                when (t) {
+                    android.media.AudioAttributes.CONTENT_TYPE_MOVIE -> video = true
+                    android.media.AudioAttributes.CONTENT_TYPE_MUSIC -> if (watching) video = true else music = true
+                    // род звука не указан: верим, только если открыто то, где смотрят или слушают
+                    android.media.AudioAttributes.CONTENT_TYPE_UNKNOWN -> if (watching) video = true else if (app == "audio") music = true else if (u == android.media.AudioAttributes.USAGE_MEDIA && !ScreenLinesService.enabled) video = true
+                    else -> {}
+                }
+            }
+        } catch (_: Exception) {}
+        if (app == "game") { video = false; music = false }
+        val sum = "$what${if (call) "звонок " else ""}${if (video) "видео " else ""}${if (music) "музыка" else ""}".trim()
+        if (sum != heard) { heard = sum; android.util.Log.i("Pomogayka", "слышно: ${sum.ifEmpty { "тихо" }}, программа: ${app.ifEmpty { "обычная" }}") }
+        b.att.call(call, now); b.att.video(watchTogether || video, now); b.att.music(music && !video, now)
+    }
 
     /** Пропал вместе с корзинкой: всё выключаем, в шторке остаётся только кнопка «Позвать». */
     private fun goAway() {
@@ -204,6 +332,11 @@ class FloatingAssistantService : Service() {
     /** Команды с кнопок приложения и из уведомления. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        if (action == TIMER) {
+            if (bubble == null || !screenOn || !screenUnlocked || brain?.inBasket == true) timerInShade()      // иначе записку принесёт сам
+            if (bubble == null) { @Suppress("DEPRECATION") stopForeground(true); stopSelf(); return START_NOT_STICKY }
+            return START_STICKY
+        }
         if (bubble == null) {
             // его нет на экране: любая кнопка зовёт обратно, а сам (после перезапуска системой) он не возвращается, если убран
             val wake = action == CALL || (putAway && action != null && action != BASKET)
@@ -223,6 +356,13 @@ class FloatingAssistantService : Service() {
             BALL_OFF -> brain?.takeBall()
             CLIMB -> brain?.climbFromButton()
             GAG -> brain?.gagFromButton()
+            FEED -> brain?.playFromButton("food")
+            BATH -> brain?.playFromButton("bath")
+            BED -> brain?.playFromButton("bed")
+            HIDE -> brain?.playFromButton("hide")
+            FETCH -> brain?.playFromButton("fetch")
+            TAIL -> brain?.playFromButton("tail")
+            VOICE -> bubble?.rigImpulse("voice")
         }
         return START_STICKY
     }
@@ -320,11 +460,15 @@ class FloatingAssistantService : Service() {
                     params.x = nx; params.y = ny
                     try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
                 },
-                say = { text -> showMessage(text, 3000L) },
+                say = { text -> showMessage(text, 2200L + 60L * text.length) },
                 makeBall = { cx, cy -> YarnBall(this, windowManager, cx, cy) { brain?.ball = null } },
-                pet = pet, basket = basket, onNest = { inside -> putAway = inside }, onAway = { handler.post { goAway() } }
+                pet = pet, basket = basket, life = life, onNest = { inside -> putAway = inside; if (inside) friend?.buddy?.leave() else { friend?.remove(); friend = null; handler.postDelayed({ if (bubble != null) applyOptions() }, 7_000) } }, onAway = { handler.post { goAway() } }
             ).also { it.start(fromBasket) }
             registerVolume()
+            prefs.registerOnSharedPreferenceChangeListener(onOption)
+            registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            applyOptions(); setAlarm(this)
+            ScreenLinesService.onApp = { kind -> brain?.att?.open(kind, android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onKey = { brain?.att?.key(android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onScroll = { brain?.att?.scroll(android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onClick = { cx, cy -> brain?.onScreenTouch(cx, cy) }
@@ -453,26 +597,38 @@ class FloatingAssistantService : Service() {
         }
     }
 
+    private val hideHint = Runnable { removeHint() }
+    /** Облачко с репликой: над питомцем, а если сверху нет места — под ним. */
     private fun showMessage(message: String, duration: Long, onTap: (() -> Unit)? = null) {
-        removeHint()
+        removeHint(); handler.removeCallbacks(hideHint)
+        val dm = resources.displayMetrics; val d = dm.density; fun dp(v: Int) = (v * d).toInt()
+        val v = TextView(this).apply {
+            text = message
+            textSize = 14f
+            maxWidth = minOf(dp(240), dm.widthPixels - dp(16))
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply { cornerRadius = 16 * d; setColor(Color.rgb(43, 48, 58)) }
+            setOnClickListener {
+                if (onTap != null) onTap() else removeHint()
+            }
+        }
+        val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED); v.measure(any, any)
+        val top = params.y - v.measuredHeight + dp(6)
         val hintParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = (params.x + petW + 4).coerceAtMost(resources.displayMetrics.widthPixels - 260); y = params.y }
-        hint = TextView(this).apply {
-            text = message
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(18, 14, 18, 14)
-            background = GradientDrawable().apply { cornerRadius = 22f; setColor(Color.rgb(43, 48, 58)) }
-            setOnClickListener {
-                if (onTap != null) onTap() else removeHint()
-            }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (params.x + (petW - v.measuredWidth) / 2).coerceIn(dp(4), (dm.widthPixels - v.measuredWidth - dp(4)).coerceAtLeast(dp(4)))
+            y = if (top > dp(28)) top else params.y + petH
+            title = "pomogayka-words"
         }
-        try { windowManager.addView(hint, hintParams) } catch (_: Exception) { hint = null }
-        if (duration > 0) handler.postDelayed({ removeHint() }, duration)
+        if (Build.VERSION.SDK_INT >= 29) v.isForceDarkAllowed = false
+        try { windowManager.addView(v, hintParams); hint = v } catch (_: Exception) { hint = null }
+        if (duration > 0) handler.postDelayed(hideHint, duration)
     }
 
     private fun toggleHint() {
@@ -510,7 +666,10 @@ class FloatingAssistantService : Service() {
 
     override fun onDestroy() {
         if (volumeRegistered) try { unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
-        ScreenLinesService.onClick = null; ScreenLinesService.onKey = null; ScreenLinesService.onScroll = null
+        prefs.unregisterOnSharedPreferenceChangeListener(onOption)
+        try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
+        friend?.remove(); friend = null; voice = null; friendVoice = null; speaker?.stop(); speaker = null
+        ScreenLinesService.onApp = null; ScreenLinesService.onClick = null; ScreenLinesService.onKey = null; ScreenLinesService.onScroll = null
         basket?.remove(); basket = null
         brain?.ball?.remove()
         handler.removeCallbacks(timerTask)

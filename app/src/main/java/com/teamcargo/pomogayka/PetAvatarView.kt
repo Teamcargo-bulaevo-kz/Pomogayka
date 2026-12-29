@@ -14,6 +14,7 @@ import android.view.View
 import com.teamcargo.pomogayka.rig.DrawnFox
 import com.teamcargo.pomogayka.rig.FoxRig
 import com.teamcargo.pomogayka.rig.SleepRig
+import com.teamcargo.pomogayka.rig.dress
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -54,6 +55,14 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Мультяшный лисёнок, нарисованный кодом (по умолчанию); "photo" — прежний пушистый. */
     val cartoon = pet != "fox" || petPrefs.getString("fox_style", "cartoon") != "photo"
     private val drawn = DrawnFox().apply { setPet(pet, petPrefs.getString(com.teamcargo.pomogayka.rig.Coat.key(pet), null)) }
+    /** Сам рисунок: наряды, возраст и звуки идут прямо в него. */
+    val art get() = drawn
+    /** Идёт сценка — позу, лицо и вещи задаёт она. */
+    var scene: com.teamcargo.pomogayka.rig.Scene? = null
+    /** Играет музыка: наушники и покачивание в такт. */
+    var phones = false
+    /** После каждого кадра: сюда подключён голос. */
+    var onArt: ((Float, DrawnFox) -> Unit)? = null
     private var lastMoveAt = 0L
     /** Лисёнка держат в руках: окно двигается, но он не идёт. */
     var carried = false
@@ -127,8 +136,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     fun vanish(on: Boolean, now: Boolean = false) { drawn.away = if (on) 1f else 0f; if (now) drawn.hideNow() }
     /** popcorn — ведёрко попкорна, keys — клавиатура, пусто — ничего. */
     var prop = ""
-        set(v) { field = v; drawn.prop = v }
-    /** Стоит в корзинке: не считать, что он идёт, хотя окно двигается. */
+            /** Стоит в корзинке: не считать, что он идёт, хотя окно двигается. */
     var nesting = false
 
     /** Прервать мультяшный прикол. */
@@ -251,7 +259,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         if (cartoon) {
             drawCartoon(canvas)
             // спокойно сидит или спит — рисуем реже: меньше греется телефон и меньше поводов закрыть приложение
-            val calm = !drawn.lively && !carried && climbHeading.isNaN() && lift < 0.01f && purr == 0f && hand == 0f && fly == null &&
+            val calm = !drawn.lively && (scene == null || scene!!.asleep) && !carried && climbHeading.isNaN() && lift < 0.01f && purr == 0f && hand == 0f && fly == null &&
                 dustStart < 0 && abs(roll) < 0.5f && SystemClock.uptimeMillis() - lastMoveAt > 700
             if (!calm) postInvalidateOnAnimation() else postInvalidateDelayed(if (frame == "sleep") 60L else 30L)
             return
@@ -308,6 +316,11 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         f.wag = (curWagAmp / 18f).coerceIn(0f, 1.2f); f.wagHz = 1000f / wagMs.coerceAtLeast(120L)
         f.crouch = crouch; f.stretch = stretch; f.pawHold = pawHold; f.purr = purr; f.hang = if (carried) 1f else 0f
         f.lift = lift * w / unit
+        val sc = scene
+        f.phones = phones && !asleep
+        f.sink = 0f; f.mouth = ""; f.dip = 0f; f.blanket = false; f.prop = prop
+        f.groove = if (phones && f.sit > 0f && prop != "keys" && prop != "pad") 1f else 0f
+        if (sc != null) { f.fly = null; f.hand = 0f; f.eyesOverride = -1f; f.headTilt = 0f; f.pawHold = 0f; f.dress(sc, unit) }
         mRig.reset()
         mRig.postTranslate(-200f, -392f); mRig.postScale(unit, unit); mRig.postTranslate(w / 2f, ground)      // зверёк не мнётся: двигаются только суставы
         if (roll != 0f) mRig.postRotate(roll, w / 2f, ground - w * BODY)
@@ -319,7 +332,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
             mRig.invert(mInv) -> { pt[0] = lv[0]; pt[1] = lv[1]; mInv.mapPoints(pt); floatArrayOf(pt[0], pt[1]) }
             else -> null
         }
-        f.update(dt)
+        f.update(dt); onArt?.invoke(dt, f)
         if (dustStart >= 0) {
             val u = (now - dustStart) / 420f
             if (u >= 1f) dustStart = -1 else for (i in 0 until 5) {

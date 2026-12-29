@@ -21,6 +21,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.teamcargo.pomogayka.rig.Coat
+import com.teamcargo.pomogayka.rig.Feature
+import com.teamcargo.pomogayka.rig.Memory
+import com.teamcargo.pomogayka.rig.Options
+import com.teamcargo.pomogayka.rig.Outfit
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pet_prefs", MODE_PRIVATE) }
@@ -84,9 +88,11 @@ class MainActivity : Activity() {
         play.addView(button("🍿  Смотреть кино вместе (вкл/выкл)") { command(FloatingAssistantService.WATCH) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
         play.addView(button("🧗  Полазить по экрану") { command(FloatingAssistantService.CLIMB) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
 
+        extras(root)
+
         val lines = card(root, "Видеть полоски и чем ты занят")
-        lines.addView(label("Без разрешения он лазает только по краям экрана и догадывается о твоих делах по частоте касаний. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей и точно поймёт, когда ты печатаешь или листаешь. " +
-            "Берутся только прямоугольники, место нажатия и сам факт печати или прокрутки — буквы, тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
+        lines.addView(label("Без разрешения он лазает только по краям экрана и догадывается о твоих делах по частоте касаний. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей и точно поймёт, когда ты печатаешь, листаешь, читаешь или играешь. " +
+            "Берутся только прямоугольники, место нажатия, сам факт печати или прокрутки и какого рода программа открыта — буквы, тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
         linesButton = button("") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             Toast.makeText(this, "Найди «Помогайка: лазанье по экрану» (на Xiaomi — в «Скачанных приложениях») и включи", Toast.LENGTH_LONG).show()
@@ -129,16 +135,8 @@ class MainActivity : Activity() {
             "• Долгое нажатие — взять на руки. Покачай — мурлычет, потряси сильно — закружится голова.\n" +
             "• Дважды тапни — достанет клубок, ещё раз дважды — уберёт. Клубок можно бросать, а чтобы убрать — перетащи в кружок внизу.\n" +
             "• Взял на руки — внизу появится корзинка. Опусти его туда: уснёт и через 15 секунд пропадёт. Позвать — кнопкой в шторке.\n" +
-            "• Печатаешь, листаешь ленту или смотришь видео — садится в уголок и делает то же самое.\n" +
+            "• Печатаешь, листаешь ленту, читаешь, играешь или смотришь видео — садится в уголок и делает то же самое. Под музыку надевает наушники и танцует, а при звонке ложится и не мешает.\n" +
             "• Привязанность растёт от ласки и игр и сохраняется.", 14f, cHint))
-
-        val rest = card(root, "Напоминания о перерыве")
-        rest.addView(cycler("Каждые", { "${prefs.getInt("break_minutes", 25)} минут" }) {
-            val options = listOf(20, 25, 30, 45)
-            val i = options.indexOf(prefs.getInt("break_minutes", 25)).coerceAtLeast(0)
-            prefs.edit().putInt("break_minutes", options[(i + 1) % options.size]).apply()
-        })
-        rest.addView(label("Питомец предложит паузу на 5 минут. Считается время с разблокированным экраном, пока Помогайка работает. Это оценка, а не точная статистика.", 13f, cHint, top = 6))
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(cBack)
@@ -152,6 +150,65 @@ class MainActivity : Activity() {
         setContentView(scroll)
         updateSelected()
     }
+
+    // ---------------------------------------------------------------- дополнения
+    private val opt by lazy { Options(PrefStore(prefs)) }
+    /** Обновить подписи, которые меняются сами: возраст, таймер, что запомнил. */
+    private val fresh = ArrayList<() -> Unit>()
+
+    private fun extras(root: LinearLayout) {
+        val c = card(root, "Дополнения")
+        c.addView(label("Сначала всё выключено. Включай, что нравится, — подействует сразу.", 13f, cHint))
+        for (f in Feature.entries) {
+            val more = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48) }
+            val sw = android.widget.Switch(this).apply {
+                isChecked = opt.on(f); contentDescription = f.title
+                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                thumbTintList = ColorStateList(states, intArrayOf(cAccent, if (night) Color.rgb(150, 143, 136) else Color.rgb(250, 248, 245)))
+                trackTintList = ColorStateList(states, intArrayOf(cAccent, if (night) Color.rgb(120, 113, 106) else Color.rgb(170, 163, 156)))
+                setOnCheckedChangeListener { _, on -> opt.set(f, on); if (f == Feature.REMIND) { if (!on) opt.lessonEnd = 0L; FloatingAssistantService.setAlarm(this@MainActivity) }; more.visibility = if (on) View.VISIBLE else View.GONE; if (on) refresh() }
+            }
+            line.addView(label(f.title, 16f, cText).apply { setOnClickListener { sw.toggle() } }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); line.addView(sw)
+            c.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            c.addView(label(f.about, 13f, cHint))
+            controls(f, more); more.visibility = if (sw.isChecked) View.VISIBLE else View.GONE
+            c.addView(more, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    private fun choice(name: String, list: List<Pair<String, String>>, get: () -> String, set: (String) -> Unit) =
+        cycler(name, { list.firstOrNull { it.first == get() }?.second ?: get() }) { val i = list.indexOfFirst { it.first == get() }; set(list[(i + 1) % list.size].first) }
+    private fun spaced(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } }
+
+    private fun controls(f: Feature, box: LinearLayout) {
+        when (f) {
+            Feature.SOUND -> box.addView(spaced(button("🔊  Послушать") { command(FloatingAssistantService.VOICE) }))
+            Feature.MEMORY -> { val t = label("", 13f, cText, top = 6); box.addView(t)
+                fresh += { val m = Memory(PrefStore(prefs)); val h = m.usualHours(); t.text = when { m.days == 0 -> "Пока только знакомится с тобой."; h.isEmpty() -> "Дней вместе: ${m.days}. Привычки ещё запоминает."; else -> "Дней вместе: ${m.days}. Ждёт тебя в ${h.joinToString(", ") { "$it:00" }}." } } }
+            Feature.GROWTH -> { val t = label("", 13f, cText, top = 6); box.addView(t)
+                fresh += { val m = Memory(PrefStore(prefs)); val g = if (opt.on(f)) m.grown(System.currentTimeMillis()) else 0f; t.text = "Ему дней: ${m.ageDays(System.currentTimeMillis()).toInt()}. " + if (g >= 1f) "Уже взрослый!" else "Подрос на ${(g * 100).toInt()}%." }
+                box.addView(spaced(button("🍼  Снова малыш") { Memory(PrefStore(prefs)).born = System.currentTimeMillis(); refresh() })) }
+            Feature.CARE -> box.addView(spaced(row(button("🥣\nПокормить") { command(FloatingAssistantService.FEED) }, button("🛁\nИскупать") { command(FloatingAssistantService.BATH) }, button("🌙\nУложить") { command(FloatingAssistantService.BED) })))
+            Feature.GAMES -> box.addView(spaced(row(button("🙈\nПрятки") { command(FloatingAssistantService.HIDE) }, button("🎾\nПринеси") { command(FloatingAssistantService.FETCH) }, button("🌀\nХвост") { command(FloatingAssistantService.TAIL) })))
+            Feature.OUTFIT -> { box.addView(choice("Голова", Outfit.HEAD, { opt.head }) { opt.head = it }); box.addView(choice("Глаза", Outfit.EYES, { opt.eyes }) { opt.eyes = it }); box.addView(choice("Шея", Outfit.NECK, { opt.neck }) { opt.neck = it })
+                box.addView(choice("Праздничные наряды", listOf("1" to "сами", "0" to "не надо"), { if (opt.holidays) "1" else "0" }) { opt.holidays = it == "1" }) }
+            Feature.FRIEND -> box.addView(choice("Кто", listOf("fox" to "лисёнок", "cat" to "котик", "dog" to "собачка"), { opt.friend(pet) }) { opt.setFriend(it) }.also { b -> fresh += { b.text = "Кто: " + when (opt.friend(pet)) { "fox" -> "лисёнок"; "cat" -> "котик"; else -> "собачка" } } })
+            Feature.REMIND -> {
+                box.addView(choice("Попить воды", Options.WATER.map { "$it" to if (it == 0) "не напоминать" else "каждые $it мин" }, { "${opt.water}" }) { opt.water = it.toInt() })
+                box.addView(choice("Пора спать", Options.BED.map { it to it.ifEmpty { "не напоминать" } }, { opt.bed }) { opt.bed = it })
+                box.addView(choice("Перерыв", listOf(20, 25, 30, 45).map { "$it" to "каждые $it мин" }, { "${prefs.getInt("break_minutes", 25)}" }) { prefs.edit().putInt("break_minutes", it.toInt()).apply() })
+                box.addView(choice("Урок", Options.LESSON.map { "$it" to "$it мин" }, { "${opt.lesson}" }) { opt.lesson = it.toInt(); refresh() })
+                lateinit var go: Button
+                go = button("") { opt.lessonEnd = if (opt.lessonEnd > System.currentTimeMillis()) 0L else System.currentTimeMillis() + opt.lesson * 60_000L; FloatingAssistantService.setAlarm(this); refresh() }
+                fresh += { val e = opt.lessonEnd; go.text = if (e > System.currentTimeMillis()) "⏹  Остановить таймер (до ${android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(e))})" else "⏰  Начать урок" }
+                box.addView(spaced(go)); box.addView(label("Время считается, пока экран включён. Таймер дозвонит, даже если питомец в корзинке.", 13f, cHint, top = 6))
+            }
+            Feature.DEVICE -> { val has = (getSystemService(SENSOR_SERVICE) as android.hardware.SensorManager).getDefaultSensor(android.hardware.Sensor.TYPE_PRESSURE) != null
+                box.addView(label(if (has) "Барометр есть: если давление падает, достанет зонтик." else "Барометра в этом телефоне нет, поэтому дождь не угадает — остальное работает.", 13f, cText, top = 6)) }
+        }
+    }
+    private fun refresh() { for (f in fresh) f() }
 
     // ---------------------------------------------------------------- кирпичики экрана
     private fun label(s: String, size: Float, color: Int, top: Int = 0) = TextView(this).apply {
@@ -207,7 +264,7 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume()
+        super.onResume(); refresh()
         notifyButton.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) View.GONE else View.VISIBLE
         linesButton.text = if (ScreenLinesService.enabled) "Полоски видит ✓" else "Разрешить видеть полоски"
         val free = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
@@ -234,6 +291,7 @@ class MainActivity : Activity() {
 
     private fun updateSelected() {
         for ((id, b) in petButtons) paint(b, id == pet)
+        refresh()
         petTitle.text = when (pet) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
         coatButton.text = "Окрас: " + Coat.of(pet, prefs.getString(Coat.key(pet), null)).title
         styleButton.visibility = if (pet == "fox") View.VISIBLE else View.GONE
