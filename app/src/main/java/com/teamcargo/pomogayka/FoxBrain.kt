@@ -1132,8 +1132,10 @@ class FoxBrain(
                 else if (!decided) {
                     // коротко смахнули — отодвинули; провели медленно — погладили
                     val moved = hypot(fx - downX, fy - downY); val ms = now - downT
-                    val straight = moved > strokePath * 0.85f && moved > petW * 0.3f      // прямой толчок, а не туда-сюда
-                    if (ms < 450 || (straight && ms < 1000)) shove(fx - downX, fy - downY) else if (!sleeping) petFor(2200, false)
+                    val straight = moved > strokePath * 0.85f && moved > petW * 0.18f      // прямой толчок, а не туда-сюда
+                    val push = ms < 450 || (straight && ms < 1000)
+                    android.util.Log.i("Pomogayka", "жест: ${if (push) "отодвинули" else "погладили"}, $ms мс, сдвиг ${moved.toInt()}, путь ${strokePath.toInt()}")
+                    if (push) shove(fx - downX, fy - downY) else if (!sleeping) petFor(2200, false)
                 } else when (mode) {
                     Mode.CHASE -> endChase(now, fx, fy)
                     Mode.PET -> endPet()
