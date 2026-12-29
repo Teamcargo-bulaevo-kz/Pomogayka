@@ -169,6 +169,9 @@ def nodes():
     sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
     try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x[x.index('<?xml'):]).iter('node') if n.get('checkable') == 'true']
     except Exception as e: say('dump:', e); return []
+def lesson():
+    """Идёт ли урок — по записи самого приложения: в списке будильников остаются и прошлые звонки."""
+    m = re.search(r'r_lesson_end">(\d+)<', sh(f'cat /data/data/{PKG}/shared_prefs/pet_prefs.xml')); return bool(m) and int(m.group(1)) > int(sh('date +%s')) * 1000
 def part_extras():
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); tap_text('Позвать'); time.sleep(9); seen = {}
     for i in range(9):
@@ -190,17 +193,17 @@ def part_extras():
         else: sh('input swipe 900 1500 900 1000 400'); time.sleep(1)
         if len(on) == 9: break
     check('все девять включаются', len(on) == 9 and all(on.values()), on); check('друг пришёл', 'друг пришёл' in journal())
-    check('таймер запускается', tap_text('Начать урок', 6)); time.sleep(1); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
+    check('таймер запускается', tap_text('Начать урок', 6)); time.sleep(1); check('время таймера записано', lesson()); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
     sh('input keyevent KEYCODE_HOME'); time.sleep(4); shot('83_two'); check('два окна: питомец и друг', 'pomogayka-friend' in sh('dumpsys window windows'))
     # таймер дозвонил, пока питомец на экране
     sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); time.sleep(3); check('таймер: принёс записку', 'сценка: note' in journal()); time.sleep(4.5); shot('84_note')
     # ...и пока он в корзинке
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); 
-    for _ in range(5):      # питомец с запиской может стоять прямо на кнопке
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3)
+    for _ in range(6):      # питомец с запиской может стоять прямо на кнопке
         tap_text('Начать урок', 3); time.sleep(1)
-        if 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'): break
+        if lesson(): break
         sh('input swipe 900 1000 900 1500 1200'); time.sleep(3)
-    check('таймер запущен снова', 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20')); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
+    check('таймер запущен снова', lesson()); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
     sh('date @$(($(date +%s) + 1530))'); time.sleep(8); n = sh('dumpsys notification --noredact | grep -i "android.title" | head'); check('таймер в корзинке: уведомление', 'Время вышло' in n, n); check('корзинка не разбужена', pet() is None)
 
 def part_scenes():
