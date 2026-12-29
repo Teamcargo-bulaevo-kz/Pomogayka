@@ -1107,7 +1107,7 @@ class FoxBrain(
     // =====================================================================
 
     fun onTouch(e: MotionEvent): Boolean {
-        val now = SystemClock.uptimeMillis()
+        val now = e.eventTime      // время самого касания: если телефон подтормозил, жест всё равно распознаётся верно
         val fx = e.rawX; val fy = e.rawY
         if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { onScreenTouch(fx, fy); return true }
         when (e.actionMasked) {
@@ -1131,7 +1131,9 @@ class FoxBrain(
                 if (!decided && now - downT < 350 && hypot(fx - downX, fy - downY) < slop) registerTap(now)
                 else if (!decided) {
                     // коротко смахнули — отодвинули; провели медленно — погладили
-                    if (now - downT < 450) shove(fx - downX, fy - downY) else if (!sleeping) petFor(2200, false)
+                    val moved = hypot(fx - downX, fy - downY); val ms = now - downT
+                    val straight = moved > strokePath * 0.85f && moved > petW * 0.3f      // прямой толчок, а не туда-сюда
+                    if (ms < 450 || (straight && ms < 1000)) shove(fx - downX, fy - downY) else if (!sleeping) petFor(2200, false)
                 } else when (mode) {
                     Mode.CHASE -> endChase(now, fx, fy)
                     Mode.PET -> endPet()

@@ -63,10 +63,14 @@ def part_climb():
 def part_play():
     show(); r = rec('play', 60); time.sleep(1)
     cmd('PET'); time.sleep(2.5); shot('20_pet'); time.sleep(4)
-    p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
+    for _ in range(20):      # дождаться, пока сидит на месте
+        p = pet(); time.sleep(.5)
+        if p == pet(): break
+    cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
     away = lambda q: ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5 / (p[2]-p[0])
-    sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); time.sleep(2.5); q = pet(); shot('21_shoved')
-    check('отодвинули — ушёл', away(q) > 0.8, f'на {away(q):.1f} ширины')
+    sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); way = []
+    while time.time() - t0 < 3: way.append(round(away(pet()), 1))
+    shot('21_shoved'); check('отодвинули — ушёл', way[-1] > 0.8, f'ширин от места: {way}')
     near = 9
     while time.time() - t0 < 5: near = min(near, away(pet())); time.sleep(.3)
     check('5 секунд не возвращается', near > 0.6, f'ближе всего {near:.1f}')
@@ -86,9 +90,9 @@ def part_alive():
     m = re.search(r'Task\{\w+ #(\d+)[^\n]*pomogayka', sh('dumpsys activity recents')); check('задача найдена', bool(m))
     if m: sh(f'am stack remove {m.group(1)}')
     time.sleep(5); check('живёт после смахивания из недавних', bool(pid()) and pet() is not None, f'{a} → {pid()}')
-    sh(f'kill -9 {pid()}'); t = time.time()
-    while time.time() - t < 60 and not pet(): time.sleep(2)
-    check('вернулся сам после закрытия процесса', pet() is not None, f'через {time.time()-t:.0f} с'); shot('40_back')
+    a = pid(); sh(f'kill -9 {a}'); t = time.time(); time.sleep(1)
+    while time.time() - t < 60 and not (pid() not in ('', a) and pet()): time.sleep(1)
+    check('вернулся сам после закрытия процесса', pid() not in ('', a) and pet() is not None, f'{a} → {pid()}, через {time.time()-t:.0f} с'); shot('40_back')
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh('input swipe 900 1900 900 900 300'); time.sleep(1); shot('41_app_why')
 
 try: globals()['part_' + PART]()
