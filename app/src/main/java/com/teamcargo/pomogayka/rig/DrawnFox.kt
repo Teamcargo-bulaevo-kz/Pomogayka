@@ -30,6 +30,49 @@ class DrawnFox {
     var lie = 0f
     /** 0..1 — спит клубком (поверх «лёг»). */
     var sleep = 0f
+    /** Поза сна: nod (клюёт носом сидя), curl (клубком), loaf (буханкой), side (на боку), back (пузом кверху); null — сам выбирает и переворачивается. */
+    var napPose: String? = null
+    private var nap = ""; private var napT = 0f; private var napLen = 0f; private var napSide = 1f; private var napAge = 0f
+    private val curlS = Spring(1f, 26f, 1f)
+    private val rollS = Spring(0f, 20f, 0.8f)       // перекат вокруг своей оси: 0 — на животе, 58 — на боку, 172 — на спине
+    private var bubble = 0f; private var bubbleOn = false; private var popT = -1f
+    private var dream = 0f; private var dreamKind = 0
+    /** Рисованные вставки, как в мультиках: вид, возраст, x, y, vx. */
+    private class Mark(val kind: String, var x: Float, var y: Float, val vx: Float, val life: Float) { var t = 0f }
+    private val marks = ArrayList<Mark>()
+    private var nextPuff = 0f; private var nextNote = 5f
+
+    private fun pickNap(): String {
+        napPose?.let { return it }
+        val w = when (pet) { "cat" -> listOf("curl" to 3, "loaf" to 3, "side" to 2, "back" to 3); "dog" -> listOf("curl" to 1, "loaf" to 2, "side" to 3, "back" to 3); else -> listOf("curl" to 3, "loaf" to 2, "side" to 2, "back" to 1) }.filter { it.first != nap }
+        var r = Random.nextInt(w.sumOf { it.second })
+        return w.first { r -= it.second; r < 0 }.first
+    }
+
+    /** Сон: задремал сидя, улёгся, время от времени переворачивается. Возвращает, куда повернуться. */
+    private fun napping(dt: Float): Float {
+        if (sleep < 0.5f) { nap = ""; napAge = 0f; curlS.target = 1f; rollS.target = 0f; bubbleOn = false; dream = max(0f, dream - dt * 4f); return heading }
+        napAge += dt
+        if (nap == "" || napT > napLen) {
+            val first = nap == ""
+            nap = if (first && napPose == null && lie < 1.5f && sitS.value > 0.5f && Random.nextFloat() < 0.6f) "nod" else pickNap()
+            napT = 0f; napLen = if (nap == "nod") 5.2f else 16f + Random.nextFloat() * 22f
+            napSide = if (cos(turn * PI.toFloat() / 180f) >= 0f) 1f else -1f
+            dreamKind = Random.nextInt(5)
+        }
+        napT += dt
+        curlS.target = if (nap == "curl") 1f else 0f
+        rollS.target = when (nap) { "side" -> 58f; "back" -> 172f; else -> 0f } * napSide
+        val settled = nap != "nod" && napT > 3f
+        // сопелка: надувается и сдувается с дыханием, потом лопается
+        bubbleOn = settled && napT % 19f in 0f..11f && popT < 0f
+        if (settled && napT % 19f > 11f && bubble > 0.3f && popT < 0f) { popT = 0f; earL.velocity -= 160f; earR.velocity -= 160f }
+        if (popT >= 0f) { popT += dt; bubble = 0f; if (popT > 0.35f) popT = -1f }
+        bubble += ((if (bubbleOn) 1f else 0f) - bubble) * min(1f, dt * 1.6f)
+        dream += ((if (settled && napT % 26f in 9f..18f) 1f else 0f) - dream) * min(1f, dt * 5f)
+        return when (nap) { "side" -> if (napSide > 0) 14f else 166f; "back" -> if (napSide > 0) 52f else 128f; "loaf" -> if (napSide > 0) 58f else 122f; "nod" -> if (napSide > 0) 72f else 108f; else -> heading }
+    }
+
     /** Скорость по земле, единиц рига в секунду: длина и частота шага подбираются так, чтобы лапы не скользили. */
     var speed = 0f
     /** Точка взгляда в пространстве вывода 400×400 (или null — смотрит сам по себе). */
@@ -150,24 +193,27 @@ class DrawnFox {
         when (name) {
             "blink" -> if (blinkT < 0f) blinkT = 0f
             "flick" -> flick(Random.nextBoolean())
-            "startle" -> { startleT = 0f; waveT = -1f; groomT = -1f; yawnT = -1f; earL.velocity -= 200f; earR.velocity -= 200f }
+            "startle" -> { startleT = 0f; mark("bang"); waveT = -1f; groomT = -1f; yawnT = -1f; earL.velocity -= 200f; earR.velocity -= 200f }
             "wave" -> { waveT = 0f; groomT = -1f }
             "groom" -> { groomT = 0f; waveT = -1f }
             "bat" -> { batT = 0f; waveT = -1f; groomT = -1f }
             "yawn" -> yawnT = 0f
             "shake" -> shakeT = 0f
             "sniff" -> sniffT = 0f
-            "listenL" -> { listenT = 0f; listenSide = -1f; earR.velocity -= 240f }
-            "listenR" -> { listenT = 0f; listenSide = 1f; earL.velocity -= 240f }
+            "listenL" -> { if (Random.nextFloat() < 0.35f) mark("quest"); listenT = 0f; listenSide = -1f; earR.velocity -= 240f }
+            "listenR" -> { if (Random.nextFloat() < 0.35f) mark("quest"); listenT = 0f; listenSide = 1f; earL.velocity -= 240f }
             "step" -> { stepT = 0f; stepSide = -stepSide }
             "stepL" -> { stepT = 0f; stepSide = 1f }
             "stepR" -> { stepT = 0f; stepSide = -1f }
             "dizzy" -> if (faintT < 0f) { dizzyT = 0f; waveT = -1f; groomT = -1f }
             "faint" -> { faintT = 0f; dizzyT = -1f; waveT = -1f; groomT = -1f; yawnT = -1f }
             "heart" -> spawnHeart()
+            "bang", "quest", "bulb", "note", "drop" -> mark(name)
             "hearts" -> repeat(4) { spawnHeart() }
         }
     }
+
+    private fun mark(kind: String) { marks.removeAll { it.kind == kind }; marks += Mark(kind, 0f, 0f, 0f, if (kind == "note") 1.8f else 1.25f) }
 
     private fun spawnHeart() {
         if (hearts.size < 12) hearts += floatArrayOf(Random.nextFloat() * 90f - 45f, -50f - Random.nextFloat() * 20f, Random.nextFloat() * 20f - 10f, 0f, 1.3f + Random.nextFloat() * 0.6f)
@@ -188,7 +234,8 @@ class DrawnFox {
         val pi2 = 2f * PI.toFloat()
 
         // --- разворот: по кратчайшей дуге, голова ведёт, тело догоняет
-        val diff = ((heading - turn) % 360f + 540f) % 360f - 180f
+        val aim = napping(dt)
+        val diff = ((aim - turn) % 360f + 540f) % 360f - 180f
         turnV += (diff * 42f - turnV * 12.5f) * dt
         turn = (turn + turnV * dt + 360f) % 360f
 
@@ -223,6 +270,11 @@ class DrawnFox {
         if (listenT >= 0f) { val k = env(listenT, 0.15f, 1.2f, 1.6f); yawAdd += -listenSide * 26f * k * sin(turn * PI.toFloat() / 180f); ear -= 12f * k; roll += listenSide * 8f * k }
         if (startleT >= 0f) { val k = 1f - smooth(startleT); ear -= 16f * k; pitch -= 7f * k }
         if (sniffT >= 0f) pitch += 5f + 3f * sin(sniffT * pi2 * 5f)
+        var slpWant = sleep
+        if (nap == "nod") {   // клюёт носом: голова клонится, вздрагивает и снова клонится
+            val u = (napT % 2.6f) / 2.6f; val k = if (u < 0.8f) smooth(u / 0.8f) else 1f - smooth((u - 0.8f) / 0.12f)
+            wantSit = 1f; wantLie = 0f; slpWant = 0f; pitch += 30f * k; roll += 9f * k; lid = max(lid, 0.45f + 0.6f * k); ear += 16f * k
+        }
         var swirl = false
         if (dizzyT >= 0f) {
             val k = env(dizzyT, 0.25f, 2.2f, 2.7f); val w = dizzyT * pi2 * 1.25f
@@ -253,7 +305,7 @@ class DrawnFox {
         val freq = min(2.5f, 0.85f + v / 290f)
         stride = min(v * 0.6f / freq, 88f)
         if (walkS.value > 0.02f) walkPhase = (walkPhase + dt * freq) % 1f
-        sitS.target = wantSit; lieS.target = wantLie; sleepS.target = sleep
+        sitS.target = wantSit; lieS.target = wantLie; sleepS.target = slpWant
         crouchS.target = crouch; stretchS.target = stretch; tiltS.target = roll + 6f * purr
         tailPhase += dt * wagHz * pi2
         breath = sin(time * pi2 * (if (sleepS.value > 0.5f) 0.22f else 0.33f))
@@ -298,11 +350,20 @@ class DrawnFox {
         bowS.target = bow; handS.target = hand
         jelly.target = stretch * 0.62f - crouch * 0.14f + 0.022f * sin(walkPhase * 2f * pi2) * walkS.value + 0.012f * breath + (if (purr > 0.3f) 0.012f * sin(time * 9f) else 0f)
         sway.target = (-turnV * 0.12f).coerceIn(-26f, 26f) + 3f * sin(time * 1.3f) + headTilt * 0.5f
+        // --- рисованные вставки
+        val mi = marks.iterator()
+        while (mi.hasNext()) { val m = mi.next(); m.t += dt; m.x += m.vx * dt; if (m.t > m.life) mi.remove() }
+        nextPuff -= dt; nextNote -= dt
+        if (paceV > 170f && shadow > 0.5f && walkS.value > 0.6f && nextPuff <= 0f) {   // пыль из-под лап на бегу
+            nextPuff = 0.13f + Random.nextFloat() * 0.06f
+            if (marks.size < 14) marks += Mark("puff", 200f - 50f * cos(ha), 388f - Random.nextFloat() * 5f, -paceV * 0.55f * cos(ha), 0.45f)
+        }
+        if (expression == "happy" && nextNote <= 0f) { nextNote = 7f + Random.nextFloat() * 9f; mark("note") }
         for (q in springs) q.update(dt)
     }
     private var swirlK = 0f
 
-    private val springs = listOf(earL, earR, headYaw, headPitch, sitS, lieS, sleepS, walkS, crouchS, stretchS, tiltS, bowS, handS, jelly, sway, eyeOpen, pupilX, pupilY)
+    private val springs = listOf(curlS, rollS, earL, earR, headYaw, headPitch, sitS, lieS, sleepS, walkS, crouchS, stretchS, tiltS, bowS, handS, jelly, sway, eyeOpen, pupilX, pupilY)
 
     // ------------------------------------------------------------------ 3D
     // локальная система лисёнка: x — вперёд (куда смотрит), y — вниз (земля y = 0), z — вбок
@@ -317,10 +378,13 @@ class DrawnFox {
 
     // экранная проекция локальной точки
     private var sx = 0f; private var sy = 0f; private var sd = 0f
+    private var rolled = false; private var rc = 1f; private var rs = 0f     // перекатился на бок или на спину
     private fun proj(lx: Float, ly: Float, lz: Float) {
-        val wx = lx * hc - lz * hs
-        val wz = lx * hs + lz * hc
-        sx = 200f + wx - ly * figTilt * 0.0175f; sy = 392f - lift + ly * ct + wz * st; sd = wz * ct - ly * st
+        var y = ly; var z = lz
+        if (rolled) { val d = ly + 34f; y = -34f + d * rc - lz * rs; z = d * rs + lz * rc }
+        val wx = lx * hc - z * hs
+        val wz = lx * hs + z * hc
+        sx = 200f + wx - y * figTilt * 0.0175f; sy = 392f - lift + y * ct + wz * st; sd = wz * ct - y * st
     }
     private fun proj(p: P) = proj(p.x, p.y, p.z)
 
@@ -371,6 +435,11 @@ class DrawnFox {
         val sitV = sitS.value.coerceIn(0f, 1f)
         val lieV = lieS.value.coerceIn(0f, 1f)
         val slp = sleepS.value.coerceIn(0f, 1f)
+        val crl = slp * curlS.value.coerceIn(0f, 1f)          // клубком
+        val ra = rollS.value * lieV; val rw = smooth(abs(ra) / 50f); val onBack = smooth((abs(ra) - 90f) / 60f)
+        val loaf = slp * (1f - curlS.value.coerceIn(0f, 1f)) * (1f - rw)
+        val twitch = rw * smooth(dream) * sin(time * 11f) * smooth(sin(time * 1.7f) * 3f)     // бежит во сне
+        rolled = false; rc = cos(ra * PI.toFloat() / 180f); rs = sin(ra * PI.toFloat() / 180f)
         val wv = walkS.value.coerceIn(0f, 1f) * (1f - sitV) * (1f - lieV)
         val cr = crouchS.value; val sr = stretchS.value
         val bob = -abs(sin(walkPhase * 4f * PI.toFloat())) * 2.6f * wv
@@ -383,11 +452,13 @@ class DrawnFox {
         val chest = P(pose(30f, 8f, 30f), pose(-74f, -80f, -36f) + bob + drop - br * 0.4f + buzz, 0f)
         val headC = P(pose(62f, 20f, 56f), pose(-134f, -152f, -86f) + bob * 1.3f + drop * 1.2f - br * 0.8f + buzz, 0f)
         // во сне голова ложится на лапы и поворачивается к хвосту
-        headC.x = lerp(headC.x, 46f, slp); headC.y = lerp(headC.y, -56f, slp); headC.z = lerp(headC.z, 16f, slp)
+        headC.x = lerp(headC.x, 46f, crl); headC.y = lerp(headC.y, -56f, crl); headC.z = lerp(headC.z, 16f, crl)
+        headC.x = lerp(headC.x, 60f, loaf); headC.y = lerp(headC.y, -60f, loaf)       // подбородок на лапах
         val headR = 60f
         if (cat) {   // котик — приземистая капля: лапки короткие, шеи нет
             hip.y += pose(12f, -4f, 6f); chest.y += pose(14f, 12f, 6f); headC.y += pose(14f, 17f, 14f); chest.x -= 3f * sitV; headC.x -= pose(6f, 4f, 4f)
         }
+        if (rw > 0.001f) { headC.x = lerp(headC.x, 62f, rw); headC.y = lerp(headC.y, -34f - (20f + (if (pet == "fox") 20f else 10f) * onBack) * rc, rw); headC.z = lerp(headC.z, 20f * rs, rw) }
         val bw = bowS.value.coerceIn(0f, 1f) * (1f - sitV) * (1f - lieV)
         chest.y += 34f * bw; chest.x += 8f * bw; headC.y += 40f * bw; headC.x += 14f * bw; hip.y -= 5f * bw
         // вытягивание в прыжке: тело длиннее
@@ -404,8 +475,9 @@ class DrawnFox {
 
         val c: RigCanvas = if (cat) warp.also { w ->
             w.out = c0; w.cx = sx; w.cy = sy; w.q = jelly.value.coerceIn(-0.3f, 0.8f); w.sway = sway.value
-            w.melt = 0.10f + 0.12f * sitV + 0.42f * lieV; w.t = time
+            w.melt = 0.10f + 0.12f * sitV + (0.42f - 0.36f * rw - 0.16f * loaf) * lieV; w.t = time
         } else c0
+        rolled = rw > 0.001f
 
         // --- тело: от бёдер к груди, одна гладкая форма
         proj(hip); val hipX = sx; val hipY = sy; val hipD = sd
@@ -424,7 +496,7 @@ class DrawnFox {
         var tailDepth = 0f
         for (i in 0 until tailN) {
             val t = i / (tailN - 1f)
-            val swing = (sin(tailPhase - t * 3.3f) * (8f + 26f * wag) + (turnV * 0.09f).coerceIn(-40f, 40f) * t) * t * (1f - slp * 0.8f)   // при развороте хвост заносит
+            val swing = (sin(tailPhase - t * 3.3f) * (8f + 26f * wag) + (turnV * 0.09f).coerceIn(-40f, 40f) * t) * t * (1f - slp * 0.8f) + 9f * twitch * t   // при развороте хвост заносит
             var x: Float; var y: Float; var z: Float
             if (cat) {   // тонкий хвост: стоя — трубой, с крючком; сидя — вокруг лап
                 val hook = smooth((t - 0.6f) / 0.4f)
@@ -448,7 +520,7 @@ class DrawnFox {
                 x = pose(ax, bx, lx); y = pose(ay, by, ly); z = pose(az, bz, lz)
             }
             // во сне — обёрнут вокруг мордочки
-            x = lerp(x, -54f + 116f * t, slp); y = lerp(y, -21f, slp); z = lerp(z, 62f + 10f * sin(t * P2), slp)
+            x = lerp(x, -54f + 116f * t, crl); y = lerp(y, -21f, crl); z = lerp(z, 62f + 10f * sin(t * P2), crl)
             y += -sr * t * 20f
             proj(x, y, z)
             val r = if (cat) lerp(11.5f, 9f, t) else if (dog) (if (t < 0.5f) lerp(10f, 14.5f, smooth(t / 0.5f)) else lerp(14.5f, 6f, ((t - 0.5f) / 0.5f).let { it * it })) else if (t < 0.62f) lerp(12f, 28f, smooth(t / 0.62f)) else lerp(28f, 5f, ((t - 0.62f) / 0.38f).let { it * it })
@@ -456,7 +528,7 @@ class DrawnFox {
             tail.fur += oval(sx, sy, r)
             tailDepth += sd / tailN
         }
-        tail.depth = tailDepth + 45f * slp      // во сне укрывается хвостом
+        tail.depth = tailDepth + 45f * crl      // во сне укрывается хвостом
         tail.crease = ((tail.depth - bd) / 14f).coerceIn(0f, 1f)
         tail.paint = if (cat) { cc ->   // полосатый хвост с тёмным кончиком
             for (i in 0 until tailN) { val t = i / (tailN - 1f); val k = if (t > 0.86f) 1f else smooth((sin(t * 34f) - 0.25f) / 0.5f) * smooth((t - 0.12f) / 0.1f)
@@ -488,6 +560,10 @@ class DrawnFox {
             }
             // присед / прыжок: лапы поджаты
             py -= sr * (if (front) 18f else 10f); px += sr * (if (front) 14f else -12f)
+            if (rw > 0.001f) {   // на боку лапы вытянуты, на спине — расслабленно торчат вверх
+                val w = twitch * (if ((front && side > 0) || (!front && side < 0)) 1f else -1f)
+                px = lerp(px, (if (front) lerp(62f, 40f, onBack) else lerp(-62f, -46f, onBack)) + 8f * w, rw); py = lerp(py, (if (front) lerp(12f, 22f, onBack) else lerp(12f, 18f, onBack)) + 3f * w, rw)
+            }
             var pz = side * (if (front) 15f else pose(17f, 27f, 24f))
             if (front && stepT >= 0f && side == stepSide) py -= 13f * sin(P2 * stepT / 0.35f)
             // поднятая лапа (машет, умывается, бьёт клубок) — та, что ближе к зрителю
@@ -552,7 +628,7 @@ class DrawnFox {
             if (seen) {
                 val cr0 = withAlpha(pal.cream, smooth((most - 0.12f) / 0.3f))
                 body.paint = { cc -> cc.fillPolygon(bibPoly, cr0) }
-                val a = smooth((hs - 0.35f) / 0.4f) * (1f - bw)
+                val a = smooth((hs - 0.35f) / 0.4f) * (1f - bw) * (1f - rw)
                 val bib = parts[BIB]; bib.depth = bibDepth + 4f
                 if (a > 0.02f) bib.paint = { cc ->
                     val m = center(bibPoly)
@@ -564,8 +640,8 @@ class DrawnFox {
         }
 
         // --- голова
-        val yawH = (headYaw.value + headShakeYaw + lerp(0f, 34f, slp)) * P2 / 180f
-        val pitchH = (headPitch.value + 20f * slp) * P2 / 180f
+        val yawH = (headYaw.value + headShakeYaw + lerp(0f, 34f, crl)) * P2 / 180f
+        val pitchH = (headPitch.value + 20f * crl + 10f * loaf + (62f * onBack - 8f) * rw) * P2 / 180f
         val roll = tiltS.value * P2 / 180f
         val cy0 = cos(yawH); val sy0 = sin(yawH); val cp = cos(pitchH); val sp0 = sin(pitchH); val cR = cos(roll); val sR = sin(roll)
         // точка на голове в её системе: вперёд a, вниз b, вбок s
@@ -853,12 +929,69 @@ class DrawnFox {
             val a8 = (stars * 255).toInt().coerceIn(0, 255) shl 24
             c.fillPolygon(grow(p1, 1.8f), a8 or 0xB8781A); c.fillPolygon(p1, a8 or 0xFFD54A)
         }
-        if (slp > 0.6f) {
-            for (i in 0 until 3) {
-                val ph = ((time * 0.4f + i / 3f) % 1f)
-                val zx = hx + 62f + 26f * ph; val zy = hy - 50f - 70f * ph; val s = 6f + 6f * ph
-                c.strokePolyline(floatArrayOf(zx - s, zy - s, zx + s, zy - s, zx - s, zy + s, zx + s, zy + s), 2.4f,
-                    ((sin(PI.toFloat() * ph) * 255).toInt().coerceIn(0, 255) shl 24) or 0x6D5148)
+        // --- сопелка у носа
+        if (bubble > 0.05f || popT >= 0f) {
+            headPt(headR * (if (cat) 1.06f else 1.24f), headR * 0.36f, headR * 0.10f); val seen = sd - hd + 30f; val x = sx + 3f; val y = sy + 2f
+            if (seen > 0f && popT < 0f) {
+                val r = (5f + 8f * (0.5f + 0.5f * breath)) * bubble
+                c.fillPolygon(ellipse(x + r * 0.7f, y + r * 0.2f, r + 1.4f, r + 1.4f, 24), withAlpha(0x5B8FB8, 0.75f)); c.fillPolygon(ellipse(x + r * 0.7f, y + r * 0.2f, r, r, 24), withAlpha(0xCDEBFF, 0.8f))
+                c.fillPolygon(ellipse(x + r * 0.4f, y - r * 0.2f, r * 0.26f, r * 0.2f, 12), withAlpha(0xFFFFFF, 0.95f))
+            } else if (popT >= 0f) for (k in 0 until 7) { val a = k * 0.9f; val r = 9f + 40f * popT
+                c.strokePolyline(floatArrayOf(x + 6f + cos(a) * r, y + sin(a) * r, x + 6f + cos(a) * (r + 5f), y + sin(a) * (r + 5f)), 2.2f, withAlpha(0x5B8FB8, 1f - popT / 0.35f)) }
+        }
+        // --- Zzz: вырастают, покачиваются и уплывают
+        if (slp > 0.6f) for (i in 0 until 3) {
+            val ph = ((time * 0.3f + i / 3f) % 1f); val a = sin(PI.toFloat() * ph)
+            val zx = min(hx + 54f, 318f) + 24f * ph + 7f * sin(ph * 9f); val zy = hy - 46f - 82f * ph; val s = 4.5f + 7.5f * ph; val r = 0.25f * sin(ph * 7f + i)
+            val z = floatArrayOf(-s, -s, s, -s, -s, s, s, s); val o = FloatArray(8)
+            for (k in 0..3) { o[k * 2] = zx + z[k * 2] * cos(r) - z[k * 2 + 1] * sin(r); o[k * 2 + 1] = zy + z[k * 2] * sin(r) + z[k * 2 + 1] * cos(r) }
+            c0.strokePolyline(o, 6.4f, withAlpha(0xFFFFFF, 0.85f * a)); c0.strokePolyline(o, 3f, withAlpha(0x5A6FB0, a))
+        }
+        if (dream > 0.03f) dreamCloud(c0, (hx - 62f).coerceIn(98f, 250f), (hy - 104f).coerceAtLeast(150f), hx - 20f, hy - 52f, smooth(dream))
+        for (m in marks) drawMark(c0, m, hx, hy)
+    }
+
+    /** Облачко со сном: рыбка, косточка, клубок, сердечко или бабочка. */
+    private fun dreamCloud(c: RigCanvas, x: Float, y: Float, fx: Float, fy: Float, k: Float) {
+        val puff = listOf(oval(x, y, 30f * k, 21f * k), oval(x - 24f * k, y + 6f * k, 18f * k), oval(x + 24f * k, y + 5f * k, 19f * k), oval(x - 10f * k, y - 13f * k, 18f * k), oval(x + 13f * k, y - 12f * k, 17f * k))
+        val dots = listOf(oval(lerp(fx, x, 0.25f), lerp(fy, y + 26f, 0.25f), 4f * k), oval(lerp(fx, x, 0.6f), lerp(fy, y + 26f, 0.6f), 6.5f * k))
+        val all = puff + dots
+        val line = 0xFF7F8FB5.toInt()
+        c.fillShapes(all.map { poly(it, 2.2f) }, 0f, 0f, 0f, 0f, 0, line); c.fillShapes(all.map { poly(it, 0f) }, x, y - 10f, 60f, 0.2f, 0xFFFFFFFF.toInt(), 0xFFE6EDFC.toInt())
+        if (k < 0.6f) return
+        val w = sin(time * 3f) * 3f
+        when (if (dreamKind == 0) (when (pet) { "dog" -> 1; else -> 0 }) else dreamKind) {
+            0 -> { val p = listOf(oval(x + w - 3f, y, 13f, 8f), Shape(2, floatArrayOf(x + w + 6f, y, x + w + 19f, y - 8f, x + w + 16f, y, x + w + 19f, y + 8f)))
+                c.fillShapes(p.map { poly(it, 1.8f) }, 0f, 0f, 0f, 0f, 0, 0xFF2F6F93.toInt()); c.fillShapes(p.map { poly(it, 0f) }, 0f, 0f, 0f, 0f, 0, 0xFF7CC7EA.toInt()); c.fillPolygon(ellipse(x + w - 9f, y - 2f, 1.7f, 1.7f, 10), 0xFF1F2A44.toInt()) }
+            1 -> { val p = listOf(limb(x - 10f, y + w * 0.4f, 4f, x + 10f, y - w * 0.4f, 4f), oval(x - 13f, y - 5f + w * 0.4f, 5.5f), oval(x - 13f, y + 5f + w * 0.4f, 5.5f), oval(x + 13f, y - 5f - w * 0.4f, 5.5f), oval(x + 13f, y + 5f - w * 0.4f, 5.5f))
+                c.fillShapes(p.map { poly(it, 1.8f) }, 0f, 0f, 0f, 0f, 0, 0xFF9A8464.toInt()); c.fillShapes(p.map { poly(it, 0f) }, 0f, 0f, 0f, 0f, 0, 0xFFFFF6E2.toInt()) }
+            2 -> { c.fillPolygon(ellipse(x, y - abs(w) * 2f, 13f, 13f, 24), 0xFFA32450.toInt()); c.fillPolygon(ellipse(x, y - abs(w) * 2f, 11.4f, 11.4f, 24), 0xFFF0637F.toInt())
+                for (q in -1..1) c.strokePolyline(floatArrayOf(x - 9f, y - abs(w) * 2f + q * 5f - 2f, x, y - abs(w) * 2f + q * 5f + 1.5f, x + 9f, y - abs(w) * 2f + q * 5f - 2f), 1.6f, 0xFFA32450.toInt()) }
+            3 -> c.fillPolygon(heart(x, y, 14f + w * 0.6f), 0xFFFF6F91.toInt())
+            else -> for (q in -1..1 step 2) { val fl = 0.4f + 0.6f * abs(sin(time * 9f)); c.fillPolygon(ellipse(x + q * 8f * fl, y - 4f, 8f * fl, 9f, 16), 0xFF7FA6FF.toInt()); c.fillPolygon(ellipse(x + q * 6f * fl, y + 6f, 5.5f * fl, 6f, 14), 0xFF9DBBFF.toInt()) }
+        }
+    }
+
+    /** Мультяшный значок: выскакивает с перелётом, чуть качается и исчезает. */
+    private fun drawMark(c: RigCanvas, m: Mark, hx: Float, hy: Float) {
+        val u = m.t / m.life; val a = if (u > 0.75f) 1f - smooth((u - 0.75f) / 0.25f) else 1f
+        if (m.kind == "puff") {
+            val r = 5f + 13f * smooth(u); val y = m.y - 12f * u
+            for (q in 0..2) c.fillPolygon(ellipse(m.x + (q - 1) * r * 0.8f, y - (if (q == 1) r * 0.4f else 0f), r * (if (q == 1) 0.9f else 0.7f), r * (if (q == 1) 0.8f else 0.6f), 16), withAlpha(0xE9DDCB, 0.75f * (1f - u)))
+            return
+        }
+        val p = m.t / 0.22f; val k = if (p < 1f) smooth(p) * 1.25f else 1f + 0.25f * kotlin.math.exp(-(p - 1f) * 2.5f) * cos((p - 1f) * 4f)
+        val x = (hx + (if (hc >= 0f) 62f else -62f)).coerceIn(70f, 330f); val y = (hy - 84f - (if (m.kind == "note") 26f * u else 0f)).coerceAtLeast(108f)
+        fun ink(pts: FloatArray, w: Float, col: Int) { val o = FloatArray(pts.size) { (if (it % 2 == 0) x else y) + pts[it] * k }; c.strokePolyline(o, (w + 5f) * k, withAlpha(0xFFFFFF, a)); c.strokePolyline(o, w * k, withAlpha(col, a)) }
+        fun dot(dx: Float, dy: Float, r: Float, col: Int) { c.fillPolygon(ellipse(x + dx * k, y + dy * k, (r + 2.5f) * k, (r + 2.5f) * k, 18), withAlpha(0xFFFFFF, a)); c.fillPolygon(ellipse(x + dx * k, y + dy * k, r * k, r * k, 18), withAlpha(col, a)) }
+        when (m.kind) {
+            "bang" -> { ink(floatArrayOf(1.5f, -20f, 0f, 2f), 8f, 0xE8423F); dot(-0.5f, 13f, 4.4f, 0xE8423F) }
+            "quest" -> { ink(FloatArray(20) { val t = -PI.toFloat() + (it / 2) * (1.45f * PI.toFloat()) / 9f; if (it % 2 == 0) 9f * cos(t) else -11f + 9f * sin(t) } + floatArrayOf(0f, 3f), 6f, 0x3F7BE8); dot(0f, 13f, 3.9f, 0x3F7BE8) }
+            "note" -> { ink(floatArrayOf(-7f, 8f, -7f, -14f, 9f, -18f, 9f, 4f), 3.6f, 0x7A4FD0); dot(-10f, 9f, 4.6f, 0x7A4FD0); dot(6f, 5f, 4.6f, 0x7A4FD0) }
+            "drop" -> { c.fillPolygon(floatArrayOf(x - 11f * k, y - 1f * k, x, y - 23f * k, x + 11f * k, y - 1f * k), withAlpha(0xFFFFFF, a)); dot(0f, 3f, 9f, 0x58B7F0); c.fillPolygon(floatArrayOf(x - 8.4f * k, y - 0.5f * k, x, y - 18f * k, x + 8.4f * k, y - 0.5f * k), withAlpha(0x58B7F0, a)) }
+            "bulb" -> {
+                for (q in 0 until 7) { val t = -PI.toFloat() + q * PI.toFloat() / 6f; c.strokePolyline(floatArrayOf(x + 18f * k * cos(t), y - 8f * k + 18f * k * sin(t), x + 25f * k * cos(t), y - 8f * k + 25f * k * sin(t)), 2.6f, withAlpha(0xF5B21E, a)) }
+                dot(0f, -8f, 11.5f, 0xB07A12); c.fillPolygon(ellipse(x, y - 8f * k, 10f * k, 10f * k, 20), withAlpha(0xFFDB4D, a)); c.fillPolygon(ellipse(x - 3f * k, y - 12f * k, 2.6f * k, 2f * k, 10), withAlpha(0xFFFFFF, a)); ink(floatArrayOf(-4f, 7f, 4f, 7f), 5f, 0x7B8494)
             }
         }
     }

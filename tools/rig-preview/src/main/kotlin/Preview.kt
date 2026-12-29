@@ -349,7 +349,12 @@ fun drawnMain(args: Array<String>) {
     val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(args.getOrElse(9) { "fox" }, args.getOrNull(8)) }
     for (i in 0..(seconds * fps).toInt()) {
         val t = i.toFloat() / fps
-        val label = drawn(fox, t, t - 1f / fps)
+        val nap = args.getOrNull(7)?.takeIf { it.startsWith("nap:") }?.substring(4)?.split(",")
+        val label = if (nap != null) {   // сон и значки: каждая поза по 12 секунд
+            val n = nap[(t / 12f).toInt() % nap.size]
+            if (n.startsWith("!")) { fox.sleep = 0f; fox.lie = 0f; fox.sit = 1f; if (t % 12f < 1f / fps) fox.impulse(n.substring(1)) }
+            else { fox.sit = 1f; fox.lie = 1f; fox.sleep = if (t % 12f < 0.4f) 0f else 1f; fox.napPose = n }
+            n } else drawn(fox, t, t - 1f / fps)
         repeat(4) { fox.update(0.25f / fps) }
         if (only != null && only.none { Math.abs(it - t) < 0.5f / fps }) continue
         val sz = (400 * scale).toInt()

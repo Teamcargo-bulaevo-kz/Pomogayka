@@ -127,7 +127,7 @@ class Climber(
     private val queue = ArrayDeque<Move>()
     private var cur: Move? = null
     private var t = 0f; private var x0 = 0f; private var y0 = 0f; private var r0 = 0f; private var landed = false
-    private var left = 4 + rnd.nextInt(5)      // сколько ещё затей
+    private var left = 8 + rnd.nextInt(8)      // сколько ещё затей
     private val seen = ArrayList<Bar>()
     private var lost = 0
     private var wantAt = Float.NaN
@@ -360,12 +360,12 @@ class Climber(
             val c = 0.26f; val f = 0.34f + 0.16f * min(d, 3f); val u = ((t - c) / f).coerceIn(0f, 1f)
             if (t < c) { crouch = smooth(t / c) }
             else {
-                if (!air && u < 1f) { air = true; bar = null; wantAt = Float.NaN; stretch = 1f }
+                if (!air && u < 1f) { air = true; bar = null; wantAt = Float.NaN; stretch = 0.65f }
                 val arc = size * (0.22f + 0.10f * min(d, 2.5f)) * (if (m.y - y0 > size * 0.4f) 0.55f else 1f)
                 // вверх — резко в начале, вниз — с ускорением: как настоящий прыжок
                 x = x0 + (m.x - x0) * u; y = y0 + (m.y - y0) * u - 4f * arc * u * (1f - u)
                 roll = r0 + (m.roll - r0) * smooth(u)
-                crouch = 0f; stretch = 1f - u * 0.6f
+                crouch = 0f; stretch = 0.65f - u * 0.4f
                 if (u >= 1f) {
                     if (!landed) { landed = true; air = false; x = m.x; y = m.y; roll = m.roll; bar = m.bar; wantAt = Float.NaN; stretch = 0f; impulse = "land" }
                     crouch = 1f - smooth((t - c - f) / 0.24f)

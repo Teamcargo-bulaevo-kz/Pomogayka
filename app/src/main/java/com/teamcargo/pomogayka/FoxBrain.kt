@@ -756,7 +756,7 @@ class FoxBrain(
     /** Скучно — лазает по каркасу экрана: по краям, а если разрешено видеть полоски — по кнопкам, карточкам и полям. */
     private fun planClimb() {
         awareness.refreshBars()
-        queue += Step(350, onStart = { view.setFrame("idle"); view.expression = "curious"; lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
+        queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
         var c: Climber? = null
         var last = 0L; var askAt = 0L; var seen = 0
         val foot = petH - PetAvatarView.GROUND * petW

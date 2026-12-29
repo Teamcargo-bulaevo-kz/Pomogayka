@@ -25,6 +25,7 @@ const val S = W / 400f * DrawnFox.SCALE   // пикселей в единице 
 const val GROUND = W * 0.90f              // где в окне земля
 const val BODY = W * 0.36f                // середина тела над землёй
 val PETS = listOf("fox" to "Лисёнок", "cat" to "Котик", "dog" to "Собачка")
+var LOG = false      // --log: печатать, чем занят
 val prefs: Preferences = Preferences.userRoot().node("pomogayka")
 
 fun screenBounds(): Rectangle {
@@ -248,6 +249,7 @@ class Fox {
     private var awayUntil = 0L        // переставили — столько не лезет к курсору
 
     private fun startAct(name: String, len: Float) {
+        if (LOG) println("%tT  %s".format(System.currentTimeMillis(), name))
         stopAct(); act = name; actT = 0f; actLen = len; actNext = 0f; lastAct = name
         actLie = Random.nextFloat() < 0.4f
         actA = when (name) { "tv" -> 270f + Random.nextFloat() * 28f - 14f; "lounge" -> 90f + Random.nextFloat() * 120f - 60f; "spin" -> if (Random.nextBoolean()) 1f else -1f; else -> Random.nextFloat() * 6f }
@@ -272,8 +274,9 @@ class Fox {
     private fun updateClimb(dt: Float) {
         var c = climber
         if (c == null) {
+            if (actT <= dt * 1.5f) rig.impulse("bulb")
             rig.expression = "curious"
-            if (actT < 0.5f) return      // оглядывается, пока ищутся полоски
+            if (actT < 0.7f) return      // оглядывается, пока ищутся полоски
             val b = screenBounds(); barsSeen = ScreenLines.version; lookAgain = 0f
             c = Climber(fx, fy, W.toFloat(), allBars(), floatArrayOf(b.x + W * 0.5f, b.y + W * 0.9f, b.maxX.toFloat() - W * 0.5f, b.maxY.toFloat()),
                 floatArrayOf(b.x.toFloat(), b.y.toFloat(), b.maxX.toFloat(), b.maxY.toFloat())) { px, py -> System.currentTimeMillis() < awayUntil && hypot(px - fromX, py - fromY) < W * 1.2f }
@@ -481,7 +484,7 @@ class Fox {
         if (b != null && !b.held && now > ballBoredUntil && now - b.lastTouch < 90_000) { playBall(b, now, dt); return }
 
         // засыпает, если мышь долго не двигается
-        if (now - lastMouseMove > 50_000) { rig.expression = "sleepy"; if (now - lastMouseMove > 58_000) sleep(); return }
+        if (now - lastMouseMove > sleepAfter) { rig.expression = "sleepy"; if (now - lastMouseMove > sleepAfter + 6_000) { sleepAfter = Random.nextLong(120_000, 260_000); sleep() }; return }
 
         // бежит к курсору и садится рядом
         val side = if (mouse.x < fx) 1f else -1f
@@ -507,7 +510,7 @@ class Fox {
             if (d < 200f && now - lastMouseMove < 15_000 && Random.nextFloat() < 0.22f) {   // балуется: трогает курсор лапкой
                 rig.expression = "excited"; rig.impulse("bat"); actionLock = 0.6f; nextIdle = 0.7f; return
             }
-            if (Random.nextFloat() < 0.6f) { pickAct(); return }
+            if (Random.nextFloat() < 0.75f) { pickAct(); return }
             if (mouse.x < fx - 30) face(-1f) else if (mouse.x > fx + 30) face(1f)
             when (Random.nextInt(10)) {
                 0 -> { rig.impulse("wave"); rig.expression = "happy"; actionLock = 2.3f }
@@ -524,6 +527,7 @@ class Fox {
     }
 
     private var following = false
+    private var sleepAfter = 150_000L
 
     private fun playBall(b: Ball, now: Long, dt: Float) {
         val side = if (b.cx < fx) 1f else -1f
@@ -617,9 +621,10 @@ fun selfTest(out: String) {
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--selftest") { selfTest(args.getOrElse(1) { "selftest.png" }); return }
     System.setProperty("sun.java2d.opengl", "true")
+    LOG = "--log" in args
     SwingUtilities.invokeLater {
         val fox = Fox()
-        if (args.firstOrNull() == "--climb") Timer(3000) { fox.climb() }.apply { isRepeats = false; start() }   // сразу полазить — удобно проверять
+        if ("--climb" in args) Timer(3000) { fox.climb() }.apply { isRepeats = false; start() }   // сразу полазить — удобно проверять
         // значок в трее: меню, даже если лисёнок убежал за край
         if (SystemTray.isSupported()) try {
             val icon = renderFox(DrawnFox().apply { repeat(30) { update(0.03f) } }, 64)

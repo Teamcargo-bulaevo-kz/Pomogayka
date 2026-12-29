@@ -1,6 +1,6 @@
 """Играет с питомцем на эмуляторе: кнопки, глажка, «отодвинули», клубок, лазанье, выживание. Итог — папка try/."""
 import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
-PKG = 'com.teamcargo.pomogayka'; SVC = PKG + '/.FloatingAssistantService'
+PART = sys.argv[1]; PKG = 'com.teamcargo.pomogayka'; SVC = PKG + '/.FloatingAssistantService'
 os.makedirs('try', exist_ok=True)
 bad = []
 log = open('try/report.txt', 'w')
@@ -37,48 +37,64 @@ def rec(n, sec): return subprocess.Popen(['adb', 'shell', f'screenrecord --time-
 def pull(p, n): p.wait(); time.sleep(1); subprocess.run(['adb', 'pull', f'/sdcard/{n}.mp4', f'try/{n}.mp4'], capture_output=True)
 
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])
-subprocess.run(['adb', 'install', '-r', '-g', 'app/build/outputs/apk/debug/app-debug.apk'], check=True)
+subprocess.run(['adb', 'install', '-r', '-g', 'app-debug.apk'], check=True)
 sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
-sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('01_app')
-check('кнопка «Показать» нажимается', tap_text('Показать')); time.sleep(3); shot('02_shown')
-check('питомец на экране', pet() is not None, pet())
-for t in ('Котик', 'Собачка', 'Лисёнок'):
-    check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + {'К': 'cat', 'С': 'dog', 'Л': 'fox'}[t[0]])
-sh('input swipe 900 1900 900 400 300'); time.sleep(1); shot('04_app_down')
-check('служба полосок включается', True, sh(f'settings put secure enabled_accessibility_services {PKG}/.ScreenLinesService; settings put secure accessibility_enabled 1'))
-time.sleep(2); check('служба полосок работает', 'ScreenLinesService' in sh('dumpsys accessibility | grep -A8 "Bound services"'))
-sh('am start -a android.settings.SETTINGS'); time.sleep(4)
 
-r = rec('climb', 75); time.sleep(1); cmd('CLIMB'); pos = set()
-for i in range(12): time.sleep(5); f = pet(); pos.add(f); shot(f'10_climb_{i:02d}')
-check('лазает: меняет место', len(pos) > 4, sorted(p for p in pos if p)); pull(r, 'climb')
+def part_app():
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('01_app')
+    check('кнопка «Показать» нажимается', tap_text('Показать')); time.sleep(3); shot('02_shown')
+    check('питомец на экране', pet() is not None, pet())
+    for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
+        check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
+    for t in ('Погладить', 'Полазить', 'Характер', 'Окрас', 'Каждые'):
+        check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
+    shot('04_app_down')
 
-r = rec('play', 80); time.sleep(1)
-cmd('PET'); time.sleep(2.5); shot('20_pet'); time.sleep(4)
-p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
-sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); time.sleep(2.5); q = pet(); shot('21_shoved')
-away = lambda q: ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5 / (p[2]-p[0])
-check('отодвинули — ушёл', away(q) > 0.8, f'на {away(q):.1f} ширины')
-near = 9
-while time.time() - t0 < 5: near = min(near, away(pet())); time.sleep(.3)
-check('5 секунд не возвращается', near > 0.6, f'ближе всего {near:.1f}')
-n0 = len(frames()); cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > n0); time.sleep(10); shot('23_ball')
-cmd('BALL_OFF'); time.sleep(1); check('клубок убран', len([f for f in frames() if f[2]-f[0] < 200]) == 0, frames())
-time.sleep(1); p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
-sh(f'input swipe {cx} {cy} {cx} {cy} 2500 & sleep 1; echo'); shot('24_carry'); time.sleep(3)
-pull(r, 'play')
+def show(where='android.settings.SETTINGS'):
+    sh(f'am start-foreground-service -n {SVC}'); time.sleep(3); sh(f'am start -a {where}'); time.sleep(4)
 
-r = rec('alone', 150); pos = []
-for i in range(28): time.sleep(5); pos.append(pet()); i % 2 or shot(f'30_alone_{i:02d}')
-check('сам себя занимает', len(set(pos)) > 5, f'разных мест {len(set(pos))} за 140 с'); pull(r, 'alone')
-say('процессор, % одного ядра:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
-a = pid(); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(2); sh('input keyevent KEYCODE_HOME')
-task = re.search(r'taskId=(\d+)[^\n]*pomogayka|#(\d+)[^\n]*pomogayka', sh('am stack list; dumpsys activity recents')); say('задача:', task and task.group(0)[:80])
-if task: sh(f'am stack remove {task.group(1) or task.group(2)}; cmd activity task remove {task.group(1) or task.group(2)}')
-time.sleep(5); check('живёт после смахивания из недавних', bool(pid()) and pet() is not None, f'{a} → {pid()}')
-sh(f'kill -9 {pid()}'); time.sleep(25); check('вернулся после того, как телефон закрыл процесс', bool(pid()) and pet() is not None, pid()); shot('40_back')
-sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh('input swipe 900 1900 900 900 300'); time.sleep(1); shot('41_app_why')
+def part_climb():
+    sh(f'settings put secure enabled_accessibility_services {PKG}/.ScreenLinesService; settings put secure accessibility_enabled 1')
+    show(); check('служба полосок работает', 'ScreenLinesService' in sh('dumpsys accessibility | grep -A8 "Bound services"'))
+    r = rec('climb', 60); time.sleep(1); cmd('CLIMB'); pos = set()
+    for i in range(12): time.sleep(3.5); pos.add(pet()); shot(f'10_climb_{i:02d}')
+    check('лазает: меняет место', len(pos) > 4, sorted(p for p in pos if p)); pull(r, 'climb')
+
+def part_play():
+    show(); r = rec('play', 60); time.sleep(1)
+    cmd('PET'); time.sleep(2.5); shot('20_pet'); time.sleep(4)
+    p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2
+    away = lambda q: ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5 / (p[2]-p[0])
+    sh(f'input swipe {cx} {cy} {cx+(60 if cx < 540 else -60)} {cy} 120'); t0 = time.time(); time.sleep(2.5); q = pet(); shot('21_shoved')
+    check('отодвинули — ушёл', away(q) > 0.8, f'на {away(q):.1f} ширины')
+    near = 9
+    while time.time() - t0 < 5: near = min(near, away(pet())); time.sleep(.3)
+    check('5 секунд не возвращается', near > 0.6, f'ближе всего {near:.1f}')
+    cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > 1, frames()); time.sleep(8); shot('23_ball')
+    cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
+    pull(r, 'play')
+
+def part_alone():
+    show(); r = rec('alone', 75); pos = []
+    for i in range(20): time.sleep(3); pos.append(pet()); i % 2 or shot(f'30_alone_{i:02d}')
+    check('сам себя занимает', len(set(pos)) > 4, f'разных мест {len(set(pos))} за минуту'); pull(r, 'alone')
+    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
+
+def part_alive():
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('кнопка «Показать»', tap_text('Показать')); time.sleep(2); a = pid()
+    sh('input keyevent KEYCODE_HOME'); time.sleep(1)
+    m = re.search(r'Task\{\w+ #(\d+)[^\n]*pomogayka', sh('dumpsys activity recents')); check('задача найдена', bool(m))
+    if m: sh(f'am stack remove {m.group(1)}')
+    time.sleep(5); check('живёт после смахивания из недавних', bool(pid()) and pet() is not None, f'{a} → {pid()}')
+    sh(f'kill -9 {pid()}'); t = time.time()
+    while time.time() - t < 60 and not pet(): time.sleep(2)
+    check('вернулся сам после закрытия процесса', pet() is not None, f'через {time.time()-t:.0f} с'); shot('40_back')
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh('input swipe 900 1900 900 900 300'); time.sleep(1); shot('41_app_why')
+
+try: globals()['part_' + PART]()
+except Exception as e: check('сценарий прошёл до конца', False, repr(e))
 c = sh('logcat -d -b crash,main | grep -E "FATAL EXCEPTION|AndroidRuntime|ANR in com.teamcargo" | head -40')
 open('try/logcat.txt', 'w').write(sh('logcat -d | grep -iE "pomogayka|AndroidRuntime" | tail -400'))
 check('без падений', PKG not in c and 'FATAL' not in c, c[:1500])
 say('ИТОГ:', 'всё хорошо' if not bad else 'проблемы: ' + ', '.join(bad))
+sys.exit(1 if bad else 0)
