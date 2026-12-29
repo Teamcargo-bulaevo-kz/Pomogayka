@@ -1,5 +1,6 @@
 import com.teamcargo.pomogayka.rig.Coat
 import com.teamcargo.pomogayka.rig.DrawnFox
+import com.teamcargo.pomogayka.rig.YarnArt
 import java.awt.*
 import java.awt.event.*
 import java.awt.image.BufferedImage
@@ -10,14 +11,16 @@ import kotlin.math.*
 import kotlin.random.Random
 
 /**
- * Помогайка для компьютера: лисёнок живёт поверх всех окон.
+ * Помогайка для компьютера: лисёнок, котик или собачка живёт поверх всех окон.
  * Ходит и бегает за курсором на четырёх лапах, засыпает, если мышь долго не двигается, мурчит, если водить курсором по нему,
  * его можно взять мышкой (покачать — мурлычет, сильно потрясти — кружится голова и обморок),
- * двойной щелчок — клубок. Правая кнопка — меню: окрас, клубок, сон, выход.
+ * двойной щелчок — клубок. Сам находит занятия: смотрит в экран спиной к тебе, валяется, ловит бабочку, крутится за хвостом.
+ * Если его переставить, 5–10 секунд не лезет к курсору. Правая кнопка — меню: погладить, питомец, окрас, клубок, сон, выход.
  */
 const val W = 220                 // размер окна лисёнка
 const val S = W / 400f * DrawnFox.SCALE   // пикселей в единице рига
 const val GROUND = W * 0.90f              // где в окне земля
+val PETS = listOf("fox" to "Лисёнок", "cat" to "Котик", "dog" to "Собачка")
 val prefs: Preferences = Preferences.userRoot().node("pomogayka")
 
 fun screenBounds(): Rectangle {
@@ -40,10 +43,12 @@ fun transparentWindow(w: Int, h: Int): JWindow = JWindow().apply {
 // Клубок
 // =====================================================================
 class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
-    val size = 40
+    val size = 48
     var x = startX - size / 2f; var y = startY - size / 2f
     var vx = 0f; var vy = 0f
-    var spin = 0f; var squash = 0f
+    var squash = 0f
+    private val art = YarnArt()
+    private val canvas = VectorCanvas()
     var held = false
     var lastTouch = System.currentTimeMillis()
     val cx get() = x + size / 2f
@@ -58,26 +63,8 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
         override fun paintComponent(g0: Graphics) {
             val g = g0 as Graphics2D
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            val s = this@Ball.size.toFloat(); val r = s * 0.4f; val o = s / 2f
-            g.color = Color(0, 0, 0, 50); g.fillOval((o - r * 0.9f).toInt(), (o + r * 0.82f).toInt(), (r * 1.8f).toInt(), (r * 0.26f).toInt())
-            val old = g.transform
-            g.translate(o.toDouble(), (o + r).toDouble()); g.scale(1.0 + squash * 0.12, 1.0 - squash * 0.12); g.translate(-o.toDouble(), -(o + r).toDouble())
-            g.paint = RadialGradientPaint(o - r * 0.35f, o - r * 0.4f, r * 1.5f, floatArrayOf(0f, 0.55f, 1f),
-                arrayOf(Color(0xFF9EB0), Color(0xE5536B), Color(0x9E2440)))
-            g.fill(java.awt.geom.Ellipse2D.Float(o - r, o - r, 2 * r, 2 * r))
-            val clip = g.clip
-            g.clip(java.awt.geom.Ellipse2D.Float(o - r, o - r, 2 * r, 2 * r))
-            g.rotate(Math.toRadians(spin.toDouble()), o.toDouble(), o.toDouble())
-            g.stroke = BasicStroke(s * 0.035f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-            for (i in 0 until 5) {
-                g.color = if (i % 2 == 0) Color(255, 211, 220, 170) else Color(184, 50, 82, 136)
-                val k = 0.35f + i * 0.17f
-                val t = g.transform
-                g.rotate(Math.toRadians(i * 37.0), o.toDouble(), o.toDouble())
-                g.draw(java.awt.geom.Arc2D.Float(o - r * 1.2f, o - r * k, r * 2.4f, r * 2 * k, 20f, 140f, java.awt.geom.Arc2D.OPEN))
-                g.transform = t
-            }
-            g.clip = clip; g.transform = old
+            g.scale(this@Ball.size / 100.0, this@Ball.size / 100.0)
+            canvas.g = g; art.draw(canvas, squash)
         }
     }
     init {
@@ -91,7 +78,9 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
             }
             override fun mouseDragged(e: MouseEvent) {
                 val now = System.currentTimeMillis()
+                val ox = x; val oy = y
                 x = e.xOnScreen - size / 2f; y = e.yOnScreen - size / 2f
+                art.roll((x - ox) / (size * 0.38f), (y - oy) / (size * 0.38f), 0f)
                 trail.addLast(floatArrayOf((now - downAt).toFloat(), e.xOnScreen.toFloat(), e.yOnScreen.toFloat()))
                 while (trail.size > 2 && (now - downAt) - trail.first()[0] > 120) trail.removeFirst()
                 lastTouch = now; place()
@@ -124,7 +113,7 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
             if (y > b.maxY - size) { y = (b.maxY - size).toFloat(); vy = -abs(vy) * 0.6f; squash = 0.7f }
             place()
         }
-        spin += vx * dt / (size * 0.4f) * 57.3f
+        if (held) art.roll(0f, 0f, dt) else art.roll(vx * dt / (size * 0.38f), vy * dt / (size * 0.38f), dt)
         squash *= exp(-10f * dt)
         panel.repaint()
     }
@@ -136,7 +125,8 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) {
 // =====================================================================
 class Fox {
     private val canvas = VectorCanvas()
-    private val rig = DrawnFox().apply { setCoat(prefs.get("coat", null)) }
+    private val rig = DrawnFox().apply { val p = prefs.get("pet", "fox"); setPet(p, prefs.get(Coat.key(p), null)) }
+    val pet get() = rig.pet
     val win = transparentWindow(W, W)
 
     // положение: (fx, fy) — точка на земле между лапами, в координатах экрана
@@ -180,7 +170,7 @@ class Fox {
         val ma = object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 if (SwingUtilities.isRightMouseButton(e) || e.isPopupTrigger) { showMenu(e); return }
-                if (e.clickCount >= 2) { throwBall(); return }
+                if (e.clickCount >= 2) { if (ball == null) throwBall() else removeBall(); return }
                 startCarry(e.xOnScreen, e.yOnScreen)
             }
             override fun mouseReleased(e: MouseEvent) { if (e.isPopupTrigger) { showMenu(e); return }; if (carried) endCarry() }
@@ -192,17 +182,91 @@ class Fox {
     }
 
     fun setCoat(id: String) {
-        prefs.put("coat", id)
+        prefs.put(Coat.key(pet), id)
         rig.setCoat(id)
         rig.impulse("hearts"); rig.impulse("shake")
+    }
+
+    fun setPet(id: String) {
+        prefs.put("pet", id)
+        rig.setPet(id, prefs.get(Coat.key(id), null))
+        if (sleeping) wake()
+        stopAct(); rig.expression = "happy"; rig.impulse("wave"); actionLock = 2.3f
+    }
+
+    /** Погладить: появляется рука и гладит по голове. */
+    fun petHim() { if (carried || rig.busy) return; startAct("pet", if (sleeping) 4.2f else 5f) }
+
+    fun removeBall() { ball?.remove(); ball = null }
+
+    // ---------- занятия: сам себя развлекает ----------
+    private var act = ""; private var actT = 0f; private var actLen = 0f
+    private var actA = 0f; private var actLie = false; private var actNext = 0f; private var lastAct = ""
+    private var gaze: Point? = null
+    private var awayUntil = 0L        // переставили — столько не лезет к курсору
+
+    private fun startAct(name: String, len: Float) {
+        stopAct(); act = name; actT = 0f; actLen = len; actNext = 0f; lastAct = name
+        actLie = Random.nextFloat() < 0.4f
+        actA = when (name) { "tv" -> 270f + Random.nextFloat() * 28f - 14f; "lounge" -> 90f + Random.nextFloat() * 120f - 60f; "spin" -> if (Random.nextBoolean()) 1f else -1f; else -> Random.nextFloat() * 6f }
+    }
+    private fun stopAct() { act = ""; rig.bow = 0f; rig.headTurn = 0f; rig.hand = 0f; rig.fly = null; rig.purr = 0f; rig.headTilt = 0f; gaze = null }
+
+    private fun pickAct() {
+        val all = listOf("tv" to 0.6f, "lounge" to (if (pet == "cat") 0.7f else 0.4f), "spin" to (if (pet == "dog") 0.4f else 0.25f), "bow" to 0.3f, "fly" to 0.45f, "stroll" to 0.8f, "wave" to 0.15f, "groom" to 0.35f)
+            .filter { it.first != lastAct }
+        var r = Random.nextFloat() * all.sumOf { it.second.toDouble() }.toFloat()
+        when (val a = all.first { r -= it.second; r <= 0f }.first) {
+            "tv" -> startAct(a, 9f + Random.nextFloat() * 9f)
+            "lounge" -> startAct(a, 7f + Random.nextFloat() * 9f)
+            "spin" -> startAct(a, 0.85f * Random.nextInt(2, 4))
+            "bow" -> startAct(a, 1.7f)
+            "fly" -> startAct(a, 4.5f + Random.nextFloat() * 3f)
+            "stroll" -> {
+                startAct(a, 12f); val b = screenBounds()
+                strollX = (fx + (Random.nextFloat() * 2f - 1f) * 520f).coerceIn(b.x + W * 0.5f, b.maxX.toFloat() - W * 0.5f)
+                strollY = (fy + (Random.nextFloat() * 2f - 1f) * 260f).coerceIn(b.y + W * 0.9f, b.maxY.toFloat() - 4f)
+            }
+            else -> { lastAct = a; rig.expression = "happy"; rig.impulse(a); actionLock = if (a == "wave") 2.3f else 4.2f }
+        }
+    }
+    private var strollX = 0f; private var strollY = 0f
+
+    private fun updateAct(dt: Float) {
+        actT += dt; val u = actT / actLen
+        if (u >= 1f) { stopAct(); rig.expression = "neutral"; return }
+        val tick = actT >= actNext
+        when (act) {
+            "pet" -> { rig.hand = if (u < 0.9f) 1f else 0f; rig.purr = if (u in 0.1f..0.95f) 1f else 0f; rig.expression = "content"; rig.headTilt = 6f * sin(actT * 3.1f) }
+            "tv" -> {
+                val glance = u in 0.45f..0.58f
+                rig.headTurn = if (glance) (if (actA > 270f) 105f else -105f) else 0f
+                rig.expression = if (glance) "happy" else "neutral"
+                if (tick) { actNext = actT + 1.8f + Random.nextFloat() * 2f; gaze = Point((fx + (Random.nextFloat() * 2 - 1) * 300).toInt(), (fy - 100 - Random.nextFloat() * 350).toInt()); if (Random.nextFloat() < 0.3f) rig.impulse("listenL") }
+            }
+            "lounge" -> if (tick) { actNext = actT + 1.6f + Random.nextFloat() * 2.2f; rig.expression = if (Random.nextFloat() < 0.35f) "content" else "neutral"; gaze = Point((fx + (Random.nextFloat() * 2 - 1) * 400).toInt(), (fy - Random.nextFloat() * 300).toInt()) }
+            "bow" -> { rig.bow = 1f; rig.expression = "content" }
+            "spin" -> { rig.expression = "excited"; rig.speed = 190f }
+            "fly" -> {
+                val off = (1f - min(1f, u / 0.12f)) + max(0f, (u - 0.88f) / 0.12f)
+                val bx = 200f + 105f * sin(actT * 1.5f + actA) + off * 260f; val by = 392f - (245f + 45f * sin(actT * 2.3f) + off * 90f)
+                rig.fly = floatArrayOf(bx, by); gaze = Point((fx + (bx - 200f) * S).toInt(), (fy + (by - 392f) * S).toInt())
+                rig.expression = "curious"
+                if (tick) { actNext = actT + 1f + Random.nextFloat() * 1.2f; if (u in 0.2f..0.85f) rig.impulse("bat") }
+            }
+            "stroll" -> { rig.expression = "curious"; if (hypot(strollX - fx, strollY - fy) < 14f) actT = actLen else go(strollX, strollY, 115f) }
+        }
     }
 
     private fun showMenu(e: MouseEvent) {
         val m = JPopupMenu()
         val coats = JMenu("Окрас")
-        for (c in Coat.STYLES) coats.add(JMenuItem(c.title).apply { addActionListener { setCoat(c.id) } })
-        m.add(coats)
-        m.add(JMenuItem("Клубок").apply { addActionListener { throwBall() } })
+        for (c in Coat.list(pet)) coats.add(JMenuItem(c.title).apply { addActionListener { setCoat(c.id) } })
+        m.add(JMenuItem("Погладить").apply { addActionListener { petHim() } }, 0)
+        val pets = JMenu("Питомец")
+        for ((id, t) in PETS) pets.add(JMenuItem(t).apply { addActionListener { setPet(id) } })
+        m.add(pets); m.add(coats)
+        m.add(JMenuItem(if (ball == null) "Дать клубок" else "Убрать клубок").apply { addActionListener { if (ball == null) throwBall() else removeBall() } })
         m.add(JMenuItem(if (sleeping) "Разбудить" else "Уложить спать").apply { addActionListener { if (sleeping) wake() else sleep() } })
         m.addSeparator()
         m.add(JMenuItem("Выход").apply { addActionListener { System.exit(0) } })
@@ -210,6 +274,7 @@ class Fox {
     }
 
     fun throwBall() {
+        stopAct()
         if (sleeping) wake()
         val b = ball
         if (b != null) { b.kick(facing * 600f, (Random.nextFloat() - 0.5f) * 300f); return }
@@ -218,7 +283,7 @@ class Fox {
         rig.expression = "excited"
     }
 
-    private fun sleep() { sleeping = true; rig.purr = 0f }
+    private fun sleep() { stopAct(); sleeping = true }
     private fun wake() {
         if (!sleeping) return
         sleeping = false; lastMouseMove = System.currentTimeMillis()
@@ -227,6 +292,7 @@ class Fox {
 
     private fun startCarry(sx: Int, sy: Int) {
         if (sleeping) wake()
+        stopAct(); fromX = fx; fromY = fy
         carried = true; goalSpeed = 0f; vx = 0f; vy = 0f
         grabDX = sx - fx; grabDY = sy - fy
         cvx = 0f; cvy = 0f; shakeE = 0f; shakeHard = 0f; gentle = 0f; swing = 0f; swingV = 0f
@@ -236,11 +302,14 @@ class Fox {
     private fun endCarry() {
         carried = false; rig.stretch = 0f; rig.headTilt = 0f; stillFor = 0.1f; rig.purr = 0f; swing = 0f
         lastAction = System.currentTimeMillis()
+        // переставили — понял: 5–10 секунд к курсору не лезет, занимается своим
+        if (hypot(fx - fromX, fy - fromY) > 40f) { awayUntil = lastAction + Random.nextLong(5_000, 10_000); following = false }
         if (shakeHard > 1.0f) { rig.impulse("faint"); rig.expression = "neutral"; actionLock = 5f; return }
         rig.crouch = 1f; crouchRelease = 0.25f
         rig.expression = "neutral"; rig.impulse("shake"); actionLock = 1.0f
     }
     private var crouchRelease = -1f
+    private var fromX = 0f; private var fromY = 0f
 
     /** Идти к точке; вызывается каждый кадр, пока нужно идти. */
     private fun go(tx: Float, ty: Float, pxPerSec: Float) { goalX = tx; goalY = ty; goalSpeed = pxPerSec }
@@ -262,18 +331,29 @@ class Fox {
         else if (sleeping) {
             if (now - lastMouseMove < 300 && hypot(mouse.x - fx, mouse.y - (fy - 100)) < 160 && moved > 25) wake()
         } else {
-            if (actionLock <= 0f && !rig.busy) think(mouse, moved, now, dt)
+            if (act != "" && act != "pet" && (moved > 40f && hypot(mouse.x - fx, mouse.y - fy) < 90f || ball?.moving == true)) stopAct()   // отвлекли
+            if (act != "") updateAct(dt) else if (actionLock <= 0f && !rig.busy) think(mouse, moved, now, dt)
         }
+        if (sleeping && act == "pet") updateAct(dt)
         if (!carried) walk(dt)
+        if (act == "spin") rig.speed = 190f
         if (crouchRelease >= 0f) { crouchRelease -= dt; if (crouchRelease < 0f) rig.crouch = 0f }
 
         // взгляд — на клубок или на курсор
         val b = ball
-        val lookAt = if (b != null && !carried) Point(b.cx.toInt(), b.cy.toInt()) else mouse
+        val lookAt = gaze ?: if (b != null && !carried) Point(b.cx.toInt(), b.cy.toInt()) else mouse
         rig.lookTarget = if (sleeping) null else floatArrayOf(200f + (lookAt.x - fx) / S, 392f + (lookAt.y - fy) / S)
-        rig.lie = if (sleeping) 1f else 0f; rig.sleep = rig.lie
-        rig.sit = if (!sleeping && !carried && stillFor > 0.45f) 1f else 0f
-        if (stillFor > 0f) rig.heading = if (carried || rig.purr > 0f) 90f else 90f - facing * 30f   // сидит вполоборота
+        val still = stillFor > 0.45f && !carried
+        rig.sleep = if (sleeping) 1f else 0f
+        rig.lie = if (sleeping || (still && (act == "lounge" || act == "tv" && actLie))) 1f else 0f
+        rig.sit = if (still && rig.lie == 0f && act != "bow" && act != "spin") 1f else 0f
+        if (stillFor > 0f) rig.heading = when {
+            carried || rig.purr > 0f || act == "fly" -> 90f
+            act == "tv" || act == "lounge" -> actA
+            act == "bow" -> if (facing > 0) 25f else 155f
+            act == "spin" -> ((90f + actA * 423f * actT) % 360f + 360f) % 360f
+            else -> 90f - facing * 30f   // сидит вполоборота
+        }
         val excited = rig.expression == "excited" || rig.expression == "happy"
         rig.wag = if (excited) 1f else 0.35f; rig.wagHz = if (excited) 2.2f else 0.7f
         rig.update(dt)
@@ -321,18 +401,23 @@ class Fox {
         val gy = ty.coerceIn(b2.y + W * 0.9f, b2.maxY.toFloat() - 4f)
         val d = hypot(gx - fx, gy - fy)
         if (d < 12f) following = false
-        if ((d > 90f || following) && now - lastMouseMove < 20_000) {
+        // за курсором идёт не всегда: то увяжется, то занят своим
+        if (!following && d > 90f && now > awayUntil && now - lastMouseMove < 4_000 && Random.nextFloat() < dt * 0.45f) following = true
+        if (following && now - lastMouseMove < 20_000) {
             val run = d > 360f
-            following = true
             rig.expression = if (run) "excited" else "curious"
-            go(gx, gy, if (run) 440f else 150f)
+            go(gx, gy, if (run) 330f else 115f)
             lastAction = now
             return
         }
         // сидит рядом и занимается мелочами
         nextIdle -= dt
         if (nextIdle <= 0f) {
-            nextIdle = 2f + Random.nextFloat() * 5f
+            nextIdle = 1.5f + Random.nextFloat() * 2.5f
+            if (d < 200f && now - lastMouseMove < 15_000 && Random.nextFloat() < 0.22f) {   // балуется: трогает курсор лапкой
+                rig.expression = "excited"; rig.impulse("bat"); actionLock = 0.6f; nextIdle = 0.7f; return
+            }
+            if (Random.nextFloat() < 0.6f) { pickAct(); return }
             if (mouse.x < fx - 30) face(-1f) else if (mouse.x > fx + 30) face(1f)
             when (Random.nextInt(10)) {
                 0 -> { rig.impulse("wave"); rig.expression = "happy"; actionLock = 2.3f }
@@ -358,7 +443,7 @@ class Fox {
             val run = d > 220f || b.moving
             rig.expression = if (b.moving) "excited" else "curious"
             if (!b.moving && stillFor > 0.5f && Random.nextFloat() < dt * 2f) { rig.crouch = 0.75f; crouchRelease = 0.6f; actionLock = 0.6f; return }   // крадётся
-            go(tx, ty, if (run) 520f else 170f)
+            go(tx, ty, if (run) 380f else 130f)
             return
         }
         face(b.cx - fx)
@@ -418,13 +503,13 @@ fun renderFox(f: DrawnFox, size: Int): BufferedImage {
 
 /** Проверка без экрана: рисует кадры рига в PNG и меряет скорость. */
 fun selfTest(out: String) {
-    val coats = Coat.STYLES
+    val coats = listOf("fox", "cat", "dog").flatMap { p -> Coat.list(p).map { p to it } }
     val img = BufferedImage(W * coats.size, W, BufferedImage.TYPE_INT_ARGB)
     val g = img.createGraphics()
     g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height)
     var total = 0L; var frames = 0
     for ((i, c) in coats.withIndex()) {
-        val f = DrawnFox().apply { setCoat(c.id); heading = 90f - i * 60f; if (i % 2 == 1) { sit = 0f; speed = 220f } }
+        val f = DrawnFox().apply { setPet(c.first, c.second.id); heading = 90f - i * 60f; if (i % 2 == 1) { sit = 0f; speed = 220f } }
         repeat(120) {
             f.update(1f / 60f)
             val t0 = System.nanoTime(); val im = renderFox(f, W); if (it > 60) { total += System.nanoTime() - t0; frames++ }
@@ -445,10 +530,12 @@ fun main(args: Array<String>) {
         if (SystemTray.isSupported()) try {
             val icon = renderFox(DrawnFox().apply { repeat(30) { update(0.03f) } }, 64)
             val menu = PopupMenu()
-            val coats = Menu("Окрас")
-            for (c in Coat.STYLES) coats.add(MenuItem(c.title).apply { addActionListener { SwingUtilities.invokeLater { fox.setCoat(c.id) } } })
-            menu.add(coats)
-            menu.add(MenuItem("Клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.throwBall() } } })
+            val pets = Menu("Питомец")
+            for ((id, t) in PETS) pets.add(MenuItem(t).apply { addActionListener { SwingUtilities.invokeLater { fox.setPet(id) } } })
+            menu.add(MenuItem("Погладить").apply { addActionListener { SwingUtilities.invokeLater { fox.petHim() } } })
+            menu.add(pets)
+            menu.add(MenuItem("Дать клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.throwBall() } } })
+            menu.add(MenuItem("Убрать клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.removeBall() } } })
             menu.add(MenuItem("Выход").apply { addActionListener { System.exit(0) } })
             SystemTray.getSystemTray().add(TrayIcon(icon, "Помогайка", menu).apply { isImageAutoSize = true })
         } catch (_: Exception) {}

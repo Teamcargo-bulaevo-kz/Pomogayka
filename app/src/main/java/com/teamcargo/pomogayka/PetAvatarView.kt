@@ -29,7 +29,7 @@ import kotlin.math.sin
  * Сам вид отвечает за «живые мелочи»: дыхание, моргание, плавную смену поз (перетекание кадров),
  * сглаживание трансформаций, разворот «как 3D», тень, пыль при приземлении и Zzz во сне.
  *
- * Котик и собачка — объёмная векторная графика (градиенты, блики, мимика), управляются через [setMood].
+ * Мультяшные лисёнок, котик и собачка рисуются кодом ([DrawnFox]); пушистый лисёнок — прежним ригом из картинок.
  */
 class PetAvatarView(context: Context, private val pet: String) : View(context) {
     companion object {
@@ -45,18 +45,31 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     private val m = Matrix()
     private val tm = Matrix()
     private val cm = ColorMatrix()
-    private var mood = "idle"
 
     // ---------- риг: сидячие позы рисуются деформацией сеток (дыхание, мимика, взгляд, уши, хвост) ----------
     private val petPrefs = context.getSharedPreferences("pet_prefs", Context.MODE_PRIVATE)
     /** Мультяшный лисёнок, нарисованный кодом (по умолчанию); "photo" — прежний пушистый. */
-    val cartoon = pet == "fox" && petPrefs.getString("fox_style", "cartoon") != "photo"
-    private val drawn = DrawnFox().apply { setCoat(petPrefs.getString("fox_coat", null)) }
+    val cartoon = pet != "fox" || petPrefs.getString("fox_style", "cartoon") != "photo"
+    private val drawn = DrawnFox().apply { setPet(pet, petPrefs.getString(com.teamcargo.pomogayka.rig.Coat.key(pet), null)) }
     private var lastMoveAt = 0L
     /** Лисёнка держат в руках: окно двигается, но он не идёт. */
     var carried = false
-    private val rigCanvas: AndroidRigCanvas? = if (pet == "fox")
-        AndroidRigCanvas(resources, petPrefs.getString("fox_coat", null), cartoon).takeIf { it.ready } else null
+    /** Поза между перемещениями: null — сидит, "lie" — лежит, "stand" — стоит. */
+    var pose: String? = null
+    /** Куда сидит/лежит развёрнут, градусы (90 — к тебе, 270 — спиной, смотрит в экран); NaN — сам. */
+    var headingTo = Float.NaN
+    /** Оглянулся через плечо, градусы. */
+    var headTurn = 0f
+    /** Потягивается. */
+    var bowing = false
+    /** Перебирает лапами на месте (крутится), единиц рига в секунду. */
+    var pace = 0f
+    /** Рука гладит по голове. */
+    var hand = 0f
+    /** Бабочка: доли ширины окна по горизонтали и над землёй по вертикали; null — нет. */
+    var fly: FloatArray? = null
+    private val rigCanvas: AndroidRigCanvas? =
+        AndroidRigCanvas(resources, petPrefs.getString("fox_coat", null), cartoon).takeIf { it.ready }
     private val rig = FoxRig()
     private val sleepRig = SleepRig()
     private val rigFrames = mapOf("idle" to "neutral", "blink" to "content", "happy" to "happy", "sad" to "sad", "yawn" to "neutral")
@@ -160,16 +173,16 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         return ids.mapNotNull { (k, id) -> BitmapFactory.decodeResource(resources, id, opts)?.let { k to it } }.toMap()
     }
 
-    /** Для векторных питомцев. */
+    /** Простое настроение — когда питомцем управляет не [FoxBrain]. */
     fun setMood(value: String) {
-        mood = value
-        invalidate()
+        setFrame(if (value in rigFrames || value == "sleep") value else "idle")
     }
 
     /** Сменить позу с плавным перетеканием за [fade] мс. */
     fun setFrame(name: String, fade: Long = 200L) {
-        if (name == frame || !frames.containsKey(name)) return
+        if (name == frame || (!cartoon && !frames.containsKey(name))) return
         if (name == "yawn" && rigCanvas != null) rigImpulse("yawn")
+        if (cartoon) { frame = name; return }
         prevFrame = frame
         frame = name
         fadeMs = fade
@@ -207,21 +220,10 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         setMeasuredDimension(w, resolveSize((w * HEIGHT_RATIO).toInt(), heightMeasureSpec))
     }
 
-    private fun color(c: Int) { p.color = c; p.style = Paint.Style.FILL }
-    private fun oval(c: Canvas, x: Float, y: Float, rx: Float, ry: Float, fill: Int) {
-        color(fill); c.drawOval(x-rx, y-ry, x+rx, y+ry, p)
-    }
-    private fun circle(c: Canvas, x: Float, y: Float, r: Float, fill: Int) {
-        color(fill); c.drawCircle(x,y,r,p)
-    }
-    private fun triangle(c: Canvas, points: Array<Float>, fill: Int) {
-        color(fill); val path=Path(); path.moveTo(points[0],points[1]); path.lineTo(points[2],points[3]); path.lineTo(points[4],points[5]); path.close(); c.drawPath(path,p)
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (cartoon) { drawCartoon(canvas); postInvalidateOnAnimation(); return }
-        if (frames.isEmpty()) { drawVector(canvas); return }
+        if (frames.isEmpty()) return
         drawFox(canvas)
         postInvalidateDelayed(when {
             lift > 0f || prevFrame != null || turnStart >= 0 || dustStart >= 0 -> 16L
@@ -253,13 +255,17 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val f = drawn
         val moving = !carried && v > 28f
         if (moving) { lastMoveAt = now; f.heading = (kotlin.math.atan2(velY, velX) * 180f / PI.toFloat() + 360f) % 360f }
-        f.speed = if (moving && lift < 0.01f) v else 0f
+        f.speed = if (moving && lift < 0.01f) v else pace
         val asleep = frame == "sleep"
         val resting = now - lastMoveAt > 420 && lift < 0.01f && !carried
         val toUser = lookView?.get(0)?.isNaN() == true
-        if (!moving) f.heading = if (carried || toUser) 90f else 90f - facing * 30f   // сидит вполоборота
-        f.lie = if (asleep) 1f else 0f; f.sleep = f.lie
-        f.sit = if (resting && !asleep) 1f else 0f
+        if (!moving) f.heading = if (carried || toUser) 90f else if (!headingTo.isNaN()) headingTo else 90f - facing * 30f   // сидит вполоборота
+        val bow = !moving && !carried && (bowing || frame == "stretch")
+        f.sleep = if (asleep) 1f else 0f
+        f.lie = if (asleep || (pose == "lie" && !moving && !carried && lift < 0.01f)) 1f else 0f
+        f.sit = if (resting && f.lie == 0f && !bow && pose != "stand") 1f else 0f
+        f.bow = if (bow) 1f else 0f; f.headTurn = if (moving) 0f else headTurn; f.hand = hand
+        f.fly = fly?.let { floatArrayOf(200f + (it[0] - 0.5f) * w / unit, 392f - it[1] * w / unit) }
         f.expression = expression ?: rigFrames[frame] ?: "neutral"
         f.eyesOverride = when (eyes) { 1 -> 0.5f; 2 -> 1f; else -> -1f }
         f.headTilt = tilt * 0.7f
@@ -455,133 +461,5 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         if (sleeping) sleepRig.draw(rc) else rig.draw(rc)
         rc.canvas = null
         canvas.restoreToCount(layer)
-    }
-
-    private fun drawVector(canvas: Canvas) {
-        val scale = width / 100f
-        canvas.save()
-        canvas.translate(0f, (height - width).toFloat())
-        canvas.scale(scale, scale)
-
-        val dark = 0xFF49372F.toInt()
-        val white = 0xFFFFF8EE.toInt()
-        val pink = 0xFFF18F91.toInt()
-        val softPink = 0xFFFFB8B5.toInt()
-        val sleeping = mood == "sleep"
-        val yawning = mood == "yawn"
-        val blinking = mood == "blink"
-        val tired = mood == "tired" || mood == "sleepy" || sleeping || yawning
-        val happy = mood == "happy" || mood == "play"
-        val gp = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        fun gradientOval(cx: Float, cy: Float, rx: Float, ry: Float, light: Int, base: Int, darkEdge: Int) {
-            gp.style = Paint.Style.FILL
-            gp.shader = android.graphics.RadialGradient(
-                cx - rx * 0.28f, cy - ry * 0.32f, max(rx, ry) * 1.35f,
-                intArrayOf(light, base, darkEdge), floatArrayOf(0f, 0.62f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            canvas.drawOval(cx-rx, cy-ry, cx+rx, cy+ry, gp)
-            gp.shader = null
-        }
-        fun gradientCircle(cx: Float, cy: Float, r: Float, light: Int, base: Int, edge: Int) {
-            gradientOval(cx, cy, r, r, light, base, edge)
-        }
-        fun stroke(points: FloatArray, color: Int, width: Float = 1.8f) {
-            gp.shader = null
-            gp.color = color
-            gp.style = Paint.Style.STROKE
-            gp.strokeWidth = width
-            gp.strokeCap = Paint.Cap.ROUND
-            gp.strokeJoin = Paint.Join.ROUND
-            val path = Path()
-            path.moveTo(points[0], points[1])
-            var i = 2
-            while (i + 1 < points.size) { path.lineTo(points[i], points[i+1]); i += 2 }
-            canvas.drawPath(path, gp)
-            gp.style = Paint.Style.FILL
-        }
-        fun eye(x: Float, y: Float, iris: Int) {
-            if (tired || blinking) {
-                stroke(floatArrayOf(x-5f,y, x-2f,y-1.5f, x+2f,y-1.5f, x+5f,y), dark, 2.2f)
-            } else {
-                gradientOval(x, y, 5.2f, if (happy) 7.4f else 6.5f, 0xFFFFFFFF.toInt(), iris, 0xFF30251F.toInt())
-                oval(canvas, x, y+1f, 2.4f, 4.4f, 0xFF211B1A.toInt())
-                circle(canvas, x-1.5f, y-2.2f, 1.8f, white)
-                circle(canvas, x+1.6f, y+2f, 0.8f, 0xFFFFD9B7.toInt())
-            }
-        }
-
-        // Тень и маленькое туловище, чтобы персонаж выглядел объёмнее.
-        oval(canvas, 50f, 94f, 27f, 5f, 0x26000000)
-        when (pet) {
-            "cat" -> {
-                gradientOval(50f, 88f, 24f, 16f, 0xFFE9E7F0.toInt(), 0xFFAAA9B8.toInt(), 0xFF777887.toInt())
-                gradientOval(17f, 51f, 12f, 27f, 0xFFD0CEDB.toInt(), 0xFF8E8D9D.toInt(), 0xFF656575.toInt())
-                gradientOval(83f, 51f, 12f, 27f, 0xFFD0CEDB.toInt(), 0xFF8E8D9D.toInt(), 0xFF656575.toInt())
-                triangle(canvas, arrayOf(12f,43f,22f,5f,46f,31f), 0xFF9C9BAA.toInt())
-                triangle(canvas, arrayOf(54f,31f,78f,5f,89f,43f), 0xFF9C9BAA.toInt())
-                triangle(canvas, arrayOf(22f,31f,25f,15f,39f,31f), 0xFFF5A5B0.toInt())
-                triangle(canvas, arrayOf(62f,31f,76f,15f,79f,31f), 0xFFF5A5B0.toInt())
-                gradientCircle(50f, 55f, 39f, 0xFFF4F2F8.toInt(), 0xFFB9B8C7.toInt(), 0xFF777887.toInt())
-                gradientOval(50f, 69f, 23f, 16f, white, 0xFFF0EDF0.toInt(), 0xFFCCC8D0.toInt())
-                eye(35f, 53f, 0xFF77A99A.toInt()); eye(65f, 53f, 0xFF77A99A.toInt())
-                circle(canvas, 26f, 68f, 7f, softPink); circle(canvas, 74f, 68f, 7f, softPink)
-                triangle(canvas, arrayOf(46f,66f,54f,66f,50f,71f), pink)
-                stroke(floatArrayOf(50f,71f,50f,75f,46f,77f), dark, 1.5f)
-                stroke(floatArrayOf(50f,75f,54f,77f), dark, 1.5f)
-                stroke(floatArrayOf(31f,69f,18f,66f), 0xFF777887.toInt(), 1.1f)
-                stroke(floatArrayOf(31f,73f,17f,74f), 0xFF777887.toInt(), 1.1f)
-                stroke(floatArrayOf(69f,69f,82f,66f), 0xFF777887.toInt(), 1.1f)
-                stroke(floatArrayOf(69f,73f,83f,74f), 0xFF777887.toInt(), 1.1f)
-                if (yawning) oval(canvas,50f,80f,5f,7f,0xFF6B3542.toInt())
-                // Маленький ошейник с подвеской.
-                stroke(floatArrayOf(32f,85f,50f,91f,68f,85f), 0xFF8C83B8.toInt(), 3f)
-                circle(canvas, 50f, 91f, 3f, 0xFFFFD36B.toInt())
-            }
-            "dog" -> {
-                gradientOval(50f, 88f, 25f, 17f, 0xFFFFD9A5.toInt(), 0xFFC78B55.toInt(), 0xFF8E5738.toInt())
-                gradientOval(17f, 52f, 14f, 30f, 0xFFD99A68.toInt(), 0xFF9B603F.toInt(), 0xFF68412F.toInt())
-                gradientOval(83f, 52f, 14f, 30f, 0xFFD99A68.toInt(), 0xFF9B603F.toInt(), 0xFF68412F.toInt())
-                gradientCircle(50f, 55f, 39f, 0xFFFFE0B2.toInt(), 0xFFDCA66D.toInt(), 0xFF98603C.toInt())
-                gradientOval(50f, 72f, 23f, 17f, white, 0xFFF0D9BD.toInt(), 0xFFD1A987.toInt())
-                eye(35f, 52f, 0xFF8B6548.toInt()); eye(65f, 52f, 0xFF8B6548.toInt())
-                circle(canvas, 25f, 68f, 6f, softPink); circle(canvas, 75f, 68f, 6f, softPink)
-                gradientOval(50f, 68f, 7f, 5f, 0xFF55505A.toInt(), 0xFF29252B.toInt(), 0xFF17151A.toInt())
-                stroke(floatArrayOf(50f,72f,50f,77f,44f,79f), dark, 1.7f)
-                stroke(floatArrayOf(50f,77f,56f,79f), dark, 1.7f)
-                if (yawning) oval(canvas,50f,81f,5f,7f,0xFF71394A.toInt())
-                // Светлая отметина на лбу и мягкие блики на ушах.
-                gradientOval(50f, 30f, 8f, 17f, 0xFFFFE8CC.toInt(), 0x55FFFFFF, 0x00FFFFFF)
-                stroke(floatArrayOf(32f,85f,50f,91f,68f,85f), 0xFF5F9F9A.toInt(), 3f)
-                circle(canvas, 50f, 91f, 3f, 0xFFFFD36B.toInt())
-            }
-            else -> {
-                gradientOval(50f, 88f, 24f, 16f, 0xFFFFD4A0.toInt(), 0xFFCF6F32.toInt(), 0xFF8F4328.toInt())
-                triangle(canvas, arrayOf(12f,45f,23f,4f,47f,32f), 0xFFE87932.toInt())
-                triangle(canvas, arrayOf(53f,32f,78f,4f,89f,45f), 0xFFE87932.toInt())
-                triangle(canvas, arrayOf(22f,33f,26f,15f,40f,32f), 0xFFFFD0A0.toInt())
-                triangle(canvas, arrayOf(61f,32f,76f,15f,79f,33f), 0xFFFFD0A0.toInt())
-                gradientCircle(50f, 55f, 39f, 0xFFFFC27D.toInt(), 0xFFEF8B3F.toInt(), 0xFF9D4D2D.toInt())
-                gradientOval(50f, 71f, 23f, 16f, white, 0xFFFFE8C8.toInt(), 0xFFD9A878.toInt())
-                eye(35f, 53f, 0xFF75A9A1.toInt()); eye(65f, 53f, 0xFF75A9A1.toInt())
-                circle(canvas, 25f, 68f, 6f, softPink); circle(canvas, 75f, 68f, 6f, softPink)
-                triangle(canvas, arrayOf(46f,67f,54f,67f,50f,72f), dark)
-                stroke(floatArrayOf(50f,72f,50f,77f,45f,79f), dark, 1.6f)
-                stroke(floatArrayOf(50f,77f,55f,79f), dark, 1.6f)
-                if (yawning) oval(canvas,50f,81f,5f,7f,0xFF71394A.toInt())
-            }
-        }
-
-        if (sleeping) {
-            color(0xFF6D5148.toInt()); p.textSize=15f
-            canvas.drawText("z",72f,18f,p); canvas.drawText("Z",82f,8f,p)
-        }
-        if (happy) {
-            color(0xFFFFC85A.toInt())
-            circle(canvas,12f,24f,3f,p.color); circle(canvas,88f,27f,2.5f,p.color)
-            circle(canvas,18f,36f,1.4f,p.color)
-        }
-        canvas.restore()
     }
 }

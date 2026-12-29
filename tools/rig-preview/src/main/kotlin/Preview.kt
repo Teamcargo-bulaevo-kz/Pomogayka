@@ -230,7 +230,7 @@ fun game(rig: FoxRig, t: Float, prev: Float): String {
 fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): String {
     fun at(x: Float) = prev < x && t >= x
     f.speed = 0f; f.lie = 0f; f.sleep = 0f; f.sit = 1f; f.heading = 90f; f.expression = "neutral"; f.wag = 0.3f; f.wagHz = 0.7f; f.purr = 0f
-    f.lookX = 0f; f.lookY = 0f; f.crouch = 0f; f.stretch = 0f
+    f.lookX = 0f; f.lookY = 0f; f.crouch = 0f; f.stretch = 0f; f.bow = 0f; f.headTurn = 0f; f.hand = 0f; f.lift = 0f
     if (at(1.8f)) f.impulse("wave"); if (at(4.3f)) f.impulse("groom")
     if (at(21.0f)) f.impulse("bat"); if (at(23.6f)) f.impulse("dizzy"); if (at(26.3f)) f.impulse("faint"); if (at(31.6f)) f.impulse("yawn")
     return when {
@@ -248,12 +248,20 @@ fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): Strin
         t < 31.5f -> { f.heading = 65f; "обморок" }
         t < 34f -> { f.heading = 60f; f.expression = "sleepy"; "зевает" }
         t < 35.5f -> { f.sit = 0f; f.lie = 1f; f.heading = 50f; "лёг" }
-        else -> { f.sit = 0f; f.lie = 1f; f.sleep = 1f; f.heading = 40f; "спит" }
+        t < 38f -> { f.sit = 0f; f.lie = 1f; f.sleep = 1f; f.heading = 40f; "спит" }
+        t < 41.5f -> { f.heading = 270f; f.lookX = sin(t * 1.6f); f.lookY = -0.5f; f.wag = 0.6f; "смотрит на экран, как в телевизор" }
+        t < 43.5f -> { f.heading = 262f; f.headTurn = -105f; f.expression = "happy"; "оглянулся на тебя" }
+        t < 46f -> { f.sit = 0f; f.lie = 1f; f.heading = 235f; f.lookX = 0.6f * sin(t); f.wag = 0.5f; "смотрит лёжа" }
+        t < 48f -> { f.sit = 0f; f.bow = 1f; f.heading = 20f; f.wag = 1f; f.wagHz = 2f; f.expression = "content"; "потягивается" }
+        t < 51f -> { f.hand = 1f; f.purr = 1f; f.heading = 80f; "гладят" }
+        t < 53f -> { f.sit = 0f; f.stretch = 0.55f; f.lift = 60f; f.expression = "surprised"; "на руках" }
+        else -> "сидит"
     }
 }
 
 fun main(args: Array<String>) {
     if (args.getOrNull(6) == "drawn") { drawnMain(args); return }
+    if (args.getOrNull(6) == "ball") { ballMain(args); return }
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
     val fps = args.getOrElse(3) { "30" }.toInt()
@@ -337,7 +345,7 @@ fun drawnMain(args: Array<String>) {
     val out = File(args[1]); out.mkdirs()
     val seconds = args[2].toFloat(); val fps = args[3].toInt(); val scale = args[4].toDouble()
     val only = args.getOrNull(5)?.takeIf { it != "-" }?.split(",")?.map { it.toFloat() }
-    val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setCoat(args.getOrNull(8)) }
+    val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(args.getOrElse(9) { "fox" }, args.getOrNull(8)) }
     for (i in 0..(seconds * fps).toInt()) {
         val t = i.toFloat() / fps
         val label = drawn(fox, t, t - 1f / fps)
@@ -352,6 +360,20 @@ fun drawnMain(args: Array<String>) {
         g.scale(scale, scale); g.translate(200.0, 384.0); g.scale(1.2, 1.2); g.translate(-200.0, -392.0)
         fox.draw(J2DCanvas(g, emptyList()))
         g.dispose()
+        ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
+    }
+}
+
+/** Клубок: катится по кругу. rig-preview - ПАПКА секунды кадры масштаб - ball */
+fun ballMain(args: Array<String>) {
+    val out = File(args[1]); out.mkdirs(); val fps = args[3].toInt(); val scale = args[4].toDouble()
+    val y = com.teamcargo.pomogayka.rig.YarnArt()
+    for (i in 0..(args[2].toFloat() * fps).toInt()) {
+        val t = i / fps.toFloat(); val v = if (t < 1f) 0f else 0.09f
+        y.roll(v * Math.cos(t * 1.5).toFloat(), v * Math.sin(t * 1.5).toFloat(), 1f / fps)
+        val sz = (100 * scale).toInt(); val img = BufferedImage(sz, sz, BufferedImage.TYPE_INT_ARGB); val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color(238, 243, 250); g.fillRect(0, 0, sz, sz); g.scale(scale, scale); y.draw(J2DCanvas(g, emptyList()), 0f); g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
     }
 }

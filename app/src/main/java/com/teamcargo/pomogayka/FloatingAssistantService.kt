@@ -150,12 +150,34 @@ class FloatingAssistantService : Service() {
         handler.postDelayed(blinkTask, 3000L)
     }
 
+    companion object {
+        const val PET = "com.teamcargo.pomogayka.PET"
+        const val BALL = "com.teamcargo.pomogayka.BALL"
+        const val BALL_OFF = "com.teamcargo.pomogayka.BALL_OFF"
+    }
+
+    /** Команды с кнопок приложения и из уведомления. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            PET -> brain?.petFromButton()
+            BALL -> brain?.giveBall()
+            BALL_OFF -> brain?.takeBall()
+        }
+        return START_STICKY
+    }
+
+    private fun command(code: Int, title: String, action: String) = Notification.Action.Builder(
+        null as android.graphics.drawable.Icon?, title,
+        PendingIntent.getService(this, code, Intent(this, FloatingAssistantService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    ).build()
+
     private fun startAsForeground() {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("pomogayka", "Помогайка", NotificationManager.IMPORTANCE_MIN))
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka") else Notification.Builder(this)
-        startForeground(1, builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true).build())
+        startForeground(1, builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
+            .addAction(command(11, "Погладить", PET)).addAction(command(12, "Дать клубок", BALL)).addAction(command(13, "Убрать клубок", BALL_OFF)).build())
     }
 
     private fun showBubble() {
@@ -164,7 +186,7 @@ class FloatingAssistantService : Service() {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         petW = (resources.displayMetrics.density * 96).toInt()
         petH = (petW * PetAvatarView.HEIGHT_RATIO).toInt()
-        params = WindowManager.LayoutParams(petW, petH, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT).apply {
+        params = WindowManager.LayoutParams(petW, petH, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
             y = 260
@@ -223,7 +245,8 @@ class FloatingAssistantService : Service() {
                     try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
                 },
                 say = { text -> showMessage(text, 3000L) },
-                makeBall = { cx, cy -> YarnBall(this, windowManager, cx, cy) { brain?.ball = null } }
+                makeBall = { cx, cy -> YarnBall(this, windowManager, cx, cy) { brain?.ball = null } },
+                pet = pet
             ).also { it.start() }
             registerVolume()
             return

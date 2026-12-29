@@ -14,7 +14,8 @@ object Coat {
         val furDark: Int, val furLight: Int,          // рыжий мех -> этот градиент
         val creamTint: Int = -1,                      // светлая грудка (или -1 — оставить)
         val sockDark: Int = -1, val sockLight: Int = -1,   // тёмные лапки и кончики ушей (или -1)
-        val iris: Int = -1                            // цвет радужки (или -1)
+        val iris: Int = -1,                           // цвет радужки (или -1)
+        val mark: Int = -1                            // отметины: полоски котика, ушки и пятно собачки
     )
 
     val STYLES = listOf(
@@ -26,7 +27,23 @@ object Coat {
         Style("sakura", "Сакура", 0xA2455E, 0xFFC4D4, creamTint = 0xFFF2F5, iris = 0x7B4FC9)
     )
 
-    fun byId(id: String?) = STYLES.firstOrNull { it.id == id } ?: STYLES[0]
+    val CATS = listOf(
+        Style("smoke", "Дымок", 0x5E6478, 0xC9CFDD, creamTint = 0xFFFFFF, sockDark = 0xF2F2F6, sockLight = 0xFFFFFF, iris = 0x7CC26A, mark = 0x5A5F72),
+        Style("ginger", "Апельсин", 0xC9561A, 0xFFB566, creamTint = 0xFFF6EA, sockDark = 0xFFEFDC, sockLight = 0xFFFFFF, iris = 0x6FB65A, mark = 0xBF4E17),
+        Style("night", "Уголёк", 0x17161D, 0x5A586A, creamTint = 0xFFFFFF, sockDark = 0xF2F2F6, sockLight = 0xFFFFFF, iris = 0xF2C230, mark = 0x1C1B24),
+        Style("milk", "Сметанка", 0xD9CDBF, 0xFFFFFF, creamTint = 0xFFFFFF, sockDark = 0xFFFFFF, sockLight = 0xFFFFFF, iris = 0x5AA9E0, mark = 0xE2A566)
+    )
+    val DOGS = listOf(
+        Style("honey", "Медовый", 0xB9702E, 0xFFD08A, creamTint = 0xFFFAF0, sockDark = 0xFFF3E0, sockLight = 0xFFFFFF, iris = 0x8A5526, mark = 0x8A4A22),
+        Style("cocoa", "Какао", 0x4A2817, 0xB07A50, creamTint = 0xFFEFDC, sockDark = 0xF6E2CA, sockLight = 0xFFF3E4, iris = 0xA8712F, mark = 0x4B2818),
+        Style("cloud", "Облачко", 0xC9BFB4, 0xFFFFFF, creamTint = 0xFFFFFF, sockDark = 0xFFFFFF, sockLight = 0xFFFFFF, iris = 0x6B4A2E, mark = 0x7C5236)
+    )
+    /** Окрасы питомца: fox, cat, dog. */
+    fun list(pet: String) = when (pet) { "cat" -> CATS; "dog" -> DOGS; else -> STYLES }
+    /** Под каким ключом хранится окрас питомца. */
+    fun key(pet: String) = pet + "_coat"
+    fun of(pet: String, id: String?) = list(pet).firstOrNull { it.id == id } ?: list(pet)[0]
+    fun byId(id: String?) = of("fox", id)
 
     /** Перекрасить пиксели слоя [layer] (ARGB, на месте). */
     fun apply(style: Style, layer: String, px: IntArray) {

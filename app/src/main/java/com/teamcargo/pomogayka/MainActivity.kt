@@ -25,7 +25,9 @@ import com.teamcargo.pomogayka.rig.Coat
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pet_prefs", MODE_PRIVATE) }
     private val petButtons = LinkedHashMap<String, Button>()
-    private lateinit var foxCard: View
+    private lateinit var petTitle: TextView
+    private lateinit var coatButton: Button
+    private lateinit var styleButton: Button
 
     // цвета свои для светлой и тёмной темы, чтобы телефон не перекрашивал экран сам
     private val night by lazy { (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES }
@@ -62,8 +64,12 @@ class MainActivity : Activity() {
             petButtons[id] = button(title) { prefs.edit().putString("pet", id).apply(); updateSelected(); restartAssistant() }
         pets.addView(row(*petButtons.values.toTypedArray()))
 
+        val play = card(root, "Поиграть")
+        play.addView(row(button("🤚\nПогладить") { command(FloatingAssistantService.PET) }, button("🧶\nДать клубок") { command(FloatingAssistantService.BALL) },
+            button("🧺\nУбрать клубок") { command(FloatingAssistantService.BALL_OFF) }))
+
         val fox = card(root, "Лисёнок")
-        foxCard = fox
+        petTitle = fox.getChildAt(0) as TextView
         fox.addView(cycler("Характер", { Personality.byId(prefs.getString("fox_char", null)).title }) {
             val list = Personality.PRESETS
             val i = list.indexOf(Personality.byId(prefs.getString("fox_char", null)))
@@ -71,21 +77,25 @@ class MainActivity : Activity() {
             restartAssistant()
         })
         fox.addView(label("Ласковый любит, когда гладят; любопытный изучает экран; игривый носится и охотится; соня много спит; стеснительный сначала отбегает, а потом подкрадывается.", 13f, cHint, top = 6))
-        fox.addView(cycler("Окрас", { Coat.byId(prefs.getString("fox_coat", null)).title }) {
-            val list = Coat.STYLES
-            val i = list.indexOf(Coat.byId(prefs.getString("fox_coat", null)))
-            prefs.edit().putString("fox_coat", list[(i + 1) % list.size].id).apply()
+        coatButton = cycler("Окрас", { Coat.of(pet, prefs.getString(Coat.key(pet), null)).title }) {
+            val list = Coat.list(pet)
+            val i = list.indexOf(Coat.of(pet, prefs.getString(Coat.key(pet), null)))
+            prefs.edit().putString(Coat.key(pet), list[(i + 1) % list.size].id).apply()
             restartAssistant()
-        })
-        fox.addView(cycler("Вид", { if (prefs.getString("fox_style", "cartoon") == "photo") "пушистый (прежний)" else "мультяшный" }) {
+        }
+        fox.addView(coatButton)
+        styleButton = cycler("Вид", { if (prefs.getString("fox_style", "cartoon") == "photo") "пушистый (прежний)" else "мультяшный" }) {
             prefs.edit().putString("fox_style", if (prefs.getString("fox_style", "cartoon") == "photo") "cartoon" else "photo").apply()
             restartAssistant()
-        })
+        }
+        fox.addView(styleButton)
 
         val games = card(root, "Как играть")
-        games.addView(label("• Дважды тапни — достанет клубок. Клубок можно бросать, долгое нажатие убирает его.\n" +
-            "• Гладь пальцем — мурчит.\n" +
+        games.addView(label("• Води пальцем туда-сюда по питомцу — погладишь, замурчит.\n" +
+            "• Быстро смахни его в сторону — поймёт и секунд 5–10 туда не полезет.\n" +
+            "• Веди пальцем подальше — побежит догонять.\n" +
             "• Долгое нажатие — взять на руки. Покачай — мурлычет, потряси сильно — закружится голова.\n" +
+            "• Дважды тапни — достанет клубок, ещё раз дважды — уберёт. Клубок можно бросать, а чтобы убрать — перетащи в кружок внизу.\n" +
             "• Привязанность растёт от ласки и игр и сохраняется.", 14f, cHint))
 
         val rest = card(root, "Напоминания о перерыве")
@@ -155,10 +165,18 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- действия
+    private val pet get() = prefs.getString("pet", "fox") ?: "fox"
+
+    private fun command(action: String) {
+        if (!Settings.canDrawOverlays(this)) { enableAssistant(); return }
+        startService(Intent(this, FloatingAssistantService::class.java).setAction(action))
+    }
+
     private fun updateSelected() {
-        val pet = prefs.getString("pet", "fox") ?: "fox"
         for ((id, b) in petButtons) paint(b, id == pet)
-        foxCard.visibility = if (pet == "fox") View.VISIBLE else View.GONE
+        petTitle.text = when (pet) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
+        coatButton.text = "Окрас: " + Coat.of(pet, prefs.getString(Coat.key(pet), null)).title
+        styleButton.visibility = if (pet == "fox") View.VISIBLE else View.GONE
     }
 
     /** Перезапустить помощника, чтобы настройка применилась сразу. */

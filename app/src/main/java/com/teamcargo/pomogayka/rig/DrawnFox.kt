@@ -12,7 +12,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Мультяшный лисёнок, целиком нарисованный кодом.
+ * Мультяшный питомец (лисёнок, котик или собачка — см. [setPet]), целиком нарисованный кодом.
  *
  * Тело собрано из объёмных «шариков» и «капсул» в 3D (как у классических виртуальных питомцев):
  * каждая часть — точка в пространстве, на экране — простая фигура с контуром. Поэтому лисёнка можно
@@ -56,27 +56,40 @@ class DrawnFox {
     var headTilt = 0f
     /** Высота над землёй (единицы рига): тень остаётся на земле. */
     var lift = 0f
+    /** Потянулся: грудь к земле, попа вверх 0..1 (только стоя). */
+    var bow = 0f
+    /** Голова дополнительно повёрнута, градусы (оглянуться через плечо). */
+    var headTurn = 0f
+    /** Бабочка рядом (x, y в пространстве вывода) или null. */
+    var fly: FloatArray? = null
+    /** Рука, которая гладит по голове, 0..1. */
+    var hand = 0f
     var palette = Palette.FIRE
+    /** fox, cat, dog. Котик желейный: растекается, тянется и колышется. */
+    var pet = "fox"; private set
+    private val cat get() = pet == "cat"
+    private val dog get() = pet == "dog"
+    fun setPet(id: String, coat: String?) { pet = id; setCoat(coat) }
     private var coatId = "fire"
 
     class Palette(val fur: Int, val furLight: Int, val furShade: Int, val cream: Int, val sock: Int,
-                  val earIn: Int, val iris: Int, val line: Int) {
+                  val earIn: Int, val iris: Int, val line: Int, val mark: Int = line) {
         companion object {
-            val FIRE = Palette(0xFFF7953F.toInt(), 0xFFFFB866.toInt(), 0xFFE5702B.toInt(), 0xFFFFF7EC.toInt(), 0xFF5B3527.toInt(),
-                0xFFFFB3A6.toInt(), 0xFFB5642A.toInt(), 0xFF7A3B1C.toInt())
+            val FIRE = Palette(0xFFF27F2A.toInt(), 0xFFFFA24A.toInt(), 0xFFDB5A1B.toInt(), 0xFFFFF7EC.toInt(), 0xFF54301F.toInt(),
+                0xFFFFB3A6.toInt(), 0xFFB5642A.toInt(), 0xFF76310F.toInt())
         }
     }
 
     /** Окрас из [Coat]. */
     fun setCoat(id: String?) {
-        val st = Coat.byId(id); coatId = st.id
+        val st = Coat.of(pet, id); coatId = st.id
         if (st.id == "fire") { palette = Palette.FIRE; return }
         val fur = mix(st.furDark, st.furLight, 0.62f)
         palette = Palette(fur, mix(st.furDark, st.furLight, 0.92f), mix(st.furDark, st.furLight, 0.45f),
             if (st.creamTint >= 0) mix(st.creamTint, 0xFFFFFF, 0.3f) else Palette.FIRE.cream,
             if (st.sockDark >= 0) mix(st.sockDark, st.sockLight, 0.4f) else Palette.FIRE.sock,
             Palette.FIRE.earIn, if (st.iris >= 0) st.iris or (0xFF shl 24) else Palette.FIRE.iris,
-            mix(st.furDark, 0x000000, 0.25f))
+            mix(st.furDark, 0x000000, if (pet == "fox") 0.25f else 0.45f), if (st.mark >= 0) st.mark or (0xFF shl 24) else mix(st.furDark, 0, 0.2f))
     }
     private fun mix(a: Int, b: Int, t: Float): Int {
         fun ch(s: Int) = (((a shr s) and 0xFF) * (1 - t) + ((b shr s) and 0xFF) * t).toInt().coerceIn(0, 255)
@@ -96,6 +109,11 @@ class DrawnFox {
     private val crouchS = Spring(0f, 900f, 0.5f)
     private val stretchS = Spring(0f, 800f, 0.6f)
     private val tiltS = Spring(0f, 60f, 0.8f)
+    private val bowS = Spring(0f, 40f, 0.9f)
+    private val handS = Spring(0f, 50f, 1f)
+    // желе котика: сжатие-растяжение и качание
+    private val jelly = Spring(0f, 85f, 0.2f)
+    private val sway = Spring(0f, 60f, 0.22f)
     private val eyeOpen = Spring(1f, 300f, 1f)
     private val pupilX = Spring(0f, 600f, 0.9f)
     private val pupilY = Spring(0f, 600f, 0.9f)
@@ -113,6 +131,7 @@ class DrawnFox {
     private var shakeT = -1f; private var listenT = -1f; private var listenSide = 1f; private var startleT = -1f
     private var sniffT = -1f; private var dizzyT = -1f; private var faintT = -1f; private var stepT = -1f; private var stepSide = 1f
     private var stars = 0f
+    private var waveK = 0f; private var waveSwing = 0f     // машет: локоть в сторону, качается предплечье
     private var mouthOpen = 0f; private var tongue = 0f
     private var pawUp = 0f; private var pawX = 0f; private var pawY = 0f; private var pawZ = 0f   // поднятая лапа
     private var turn = 90f; private var turnV = 0f       // текущий курс и его скорость
@@ -153,7 +172,7 @@ class DrawnFox {
     private fun env(t: Float, a: Float, b: Float, e: Float) = if (t < a) smooth(t / a) else if (t < b) 1f else 1f - smooth((t - b) / (e - b))
 
     private fun flick(left: Boolean) {
-        val v = (if (Random.nextBoolean()) 1f else -1f) * (120f + Random.nextFloat() * 100f)
+        val v = (if (Random.nextBoolean()) 1f else -1f) * (80f + Random.nextFloat() * 60f)
         if (left) earL.velocity += v else earR.velocity += v
     }
 
@@ -164,7 +183,7 @@ class DrawnFox {
 
         // --- разворот: по кратчайшей дуге, голова ведёт, тело догоняет
         val diff = ((heading - turn) % 360f + 540f) % 360f - 180f
-        turnV += (diff * 70f - turnV * 14f) * dt
+        turnV += (diff * 42f - turnV * 12.5f) * dt
         turn = (turn + turnV * dt + 360f) % 360f
 
         // --- разовые действия
@@ -177,8 +196,9 @@ class DrawnFox {
         listenT = adv(listenT, 1.6f); startleT = adv(startleT, 1f); sniffT = adv(sniffT, 1.1f); dizzyT = adv(dizzyT, 2.7f); stepT = adv(stepT, 0.35f)
         if (pawHold > 0.01f) { up = pawHold; px = 58f; py = -50f; pz = 16f }
         if (waveT >= 0f) {   // машет: лапка у щеки, качается
-            up = env(waveT, 0.25f, 1.9f, 2.3f); val o = sin(waveT * pi2 * 2.6f)
-            px = 34f; py = -112f - 6f * abs(o); pz = 62f + 13f * o; roll += 6f * up
+            up = env(waveT, 0.35f, 1.85f, 2.3f)
+            waveSwing = sin((waveT - 0.3f) * pi2 * 1.9f) * smooth((waveT - 0.2f) / 0.25f)
+            px = 26f; py = -122f; pz = 70f; roll += 5f * up
         }
         if (groomT >= 0f) {  // умывается: лижет лапку, потом трёт мордочку
             up = env(groomT, 0.45f, 3.6f, 4.1f); val lick = groomT < 2.1f
@@ -215,7 +235,8 @@ class DrawnFox {
         stars += (st - stars) * min(1f, dt * 7f)
         figTilt += (tilt - figTilt) * min(1f, dt * 25f)
         headShakeYaw = yawAdd
-        val kp = min(1f, dt * 22f)
+        waveK += ((if (waveT >= 0f) 1f else 0f) - waveK) * min(1f, dt * 14f)
+        val kp = min(1f, dt * (if (waveT >= 0f) 13f else 22f))
         pawUp += (up - pawUp) * kp
         if (up > 0f) { if (pawUp < 0.1f) { pawX = px; pawY = py; pawZ = pz } else { pawX += (px - pawX) * kp; pawY += (py - pawY) * kp; pawZ += (pz - pawZ) * kp } }
 
@@ -223,8 +244,8 @@ class DrawnFox {
         paceV += (abs(speed) - paceV) * min(1f, dt * 9f)   // шаг меняется плавно, лапы не дёргаются
         val v = paceV
         walkS.target = min(1f, v / 45f)
-        val freq = min(3.6f, 1.3f + v / 220f)
-        stride = min(v * 0.6f / freq, 84f)
+        val freq = min(2.5f, 0.85f + v / 290f)
+        stride = min(v * 0.6f / freq, 88f)
         if (walkS.value > 0.02f) walkPhase = (walkPhase + dt * freq) % 1f
         sitS.target = wantSit; lieS.target = wantLie; sleepS.target = sleep
         crouchS.target = crouch; stretchS.target = stretch; tiltS.target = roll + 6f * purr
@@ -239,7 +260,7 @@ class DrawnFox {
         val closed = when (expression) { "content" -> 1f; "sleepy" -> 0.5f; "sad" -> 0.2f; "annoyed" -> 0.35f; else -> 0f }
         eyeOpen.target = 1f - max(max(blink, closed), max(max(lid, eyesOverride), max(sleepS.value, purr)))
         nextGlance -= dt
-        if (nextGlance <= 0f) { glanceX = Random.nextFloat() * 1.4f - 0.7f; glanceY = Random.nextFloat() * 0.7f - 0.35f; nextGlance = 0.8f + Random.nextFloat() * 2.8f }
+        if (nextGlance <= 0f) { glanceX = Random.nextFloat() * 1.4f - 0.7f; glanceY = Random.nextFloat() * 0.7f - 0.35f; nextGlance = 2f + Random.nextFloat() * 4f }
         val lt = lookTarget
         val lx = if (lt != null) ((lt[0] - 200f) / 150f).coerceIn(-1f, 1f) else (lookX + glanceX * (1f - abs(lookX))).coerceIn(-1f, 1f)
         val ly = if (lt != null) ((lt[1] - 190f) / 150f).coerceIn(-1f, 1f) else (lookY + glanceY * (1f - abs(lookY))).coerceIn(-1f, 1f)
@@ -247,7 +268,7 @@ class DrawnFox {
         val ha = turn * PI.toFloat() / 180f
         // голова поворачивается за взглядом; в профиль чуть развёрнута к зрителю; при развороте опережает тело
         val toViewer = 26f * cos(ha) * ((sin(ha) + 0.5f) / 0.5f).coerceIn(0f, 1f)
-        headYaw.target = ((-lx * 34f * sin(ha) + toViewer) * (1f - sleepS.value) + (diff * 0.5f).coerceIn(-45f, 45f)) * (1f - pawUp * 0.5f)
+        headYaw.target = ((-lx * 34f * sin(ha) + toViewer) * (1f - sleepS.value) + (diff * 0.5f).coerceIn(-45f, 45f) + headTurn) * (1f - pawUp * 0.5f)
         headPitch.target = ly * 14f + pitch + (when (expression) { "sad" -> 11f; "sleepy" -> 7f; else -> 0f })
 
         // --- пасть и язычок
@@ -261,18 +282,21 @@ class DrawnFox {
             16f * purr + 18f * sleepS.value + ear + min(22f, v * 0.035f) + abs(turnV) * 0.02f
         earL.target = earBase; earR.target = earBase
         nextFlick -= dt
-        if (nextFlick <= 0f) { flick(Random.nextBoolean()); nextFlick = 2.5f + Random.nextFloat() * 6f }
+        if (nextFlick <= 0f) { flick(Random.nextBoolean()); nextFlick = 6f + Random.nextFloat() * 10f }
 
         // --- сердечки
         if (purr > 0.3f) { nextHeart -= dt; if (nextHeart <= 0f) { spawnHeart(); nextHeart = 0.7f + Random.nextFloat() * 0.6f } }
         val hi = hearts.iterator()
         while (hi.hasNext()) { val h = hi.next(); h[3] += dt; h[0] += (h[2] + 14f * sin(h[3] * 5f)) * dt; h[1] -= 55f * dt; if (h[3] > h[4]) hi.remove() }
 
+        bowS.target = bow; handS.target = hand
+        jelly.target = stretch * 0.62f - crouch * 0.14f + 0.022f * sin(walkPhase * 2f * pi2) * walkS.value + 0.012f * breath + (if (purr > 0.3f) 0.012f * sin(time * 9f) else 0f)
+        sway.target = (-turnV * 0.12f).coerceIn(-26f, 26f) + 3f * sin(time * 1.3f) + headTilt * 0.5f
         for (q in springs) q.update(dt)
     }
     private var swirlK = 0f
 
-    private val springs = listOf(earL, earR, headYaw, headPitch, sitS, lieS, sleepS, walkS, crouchS, stretchS, tiltS, eyeOpen, pupilX, pupilY)
+    private val springs = listOf(earL, earR, headYaw, headPitch, sitS, lieS, sleepS, walkS, crouchS, stretchS, tiltS, bowS, handS, jelly, sway, eyeOpen, pupilX, pupilY)
 
     // ------------------------------------------------------------------ 3D
     // локальная система лисёнка: x — вперёд (куда смотрит), y — вниз (земля y = 0), z — вбок
@@ -334,7 +358,7 @@ class DrawnFox {
     private fun glow(c: RigCanvas, poly: FloatArray, x: Float, y: Float, r: Float, hold: Float, argb: Int) =
         c.fillShapes(listOf(poly), x, y, r, hold, argb, argb and 0xFFFFFF)
 
-    fun draw(c: RigCanvas, alpha: Float = 1f) {
+    fun draw(c0: RigCanvas, alpha: Float = 1f) {
         val h = turn * PI.toFloat() / 180f
         hc = cos(h); hs = sin(h)
         val pal = palette
@@ -343,7 +367,7 @@ class DrawnFox {
         val slp = sleepS.value.coerceIn(0f, 1f)
         val wv = walkS.value.coerceIn(0f, 1f) * (1f - sitV) * (1f - lieV)
         val cr = crouchS.value; val sr = stretchS.value
-        val bob = -abs(sin(walkPhase * 4f * PI.toFloat())) * 3.5f * wv
+        val bob = -abs(sin(walkPhase * 4f * PI.toFloat())) * 2.6f * wv
         val drop = cr * 14f - sr * 6f
         val br = breath * (1.2f + purr * 0.6f)
         val buzz = sin(time * 2f * PI.toFloat() * 23f) * 0.22f * purr
@@ -355,6 +379,11 @@ class DrawnFox {
         // во сне голова ложится на лапы и поворачивается к хвосту
         headC.x = lerp(headC.x, 46f, slp); headC.y = lerp(headC.y, -56f, slp); headC.z = lerp(headC.z, 16f, slp)
         val headR = 60f
+        if (cat) {   // котик — приземистая капля: лапки короткие, шеи нет
+            hip.y += pose(12f, -4f, 6f); chest.y += pose(14f, 12f, 6f); headC.y += pose(14f, 17f, 14f); chest.x -= 3f * sitV; headC.x -= pose(6f, 4f, 4f)
+        }
+        val bw = bowS.value.coerceIn(0f, 1f) * (1f - sitV) * (1f - lieV)
+        chest.y += 34f * bw; chest.x += 8f * bw; headC.y += 40f * bw; headC.x += 14f * bw; hip.y -= 5f * bw
         // вытягивание в прыжке: тело длиннее
         chest.x += sr * 10f; headC.x += sr * 14f; hip.x -= sr * 6f
 
@@ -365,12 +394,18 @@ class DrawnFox {
         proj(0f, 0f, 0f)
         val shW = 92f + 30f * lieV + abs(hc) * 30f
         val shK = (1f - lift / 260f).coerceIn(0.4f, 1f)
-        for (q in 0 until 7) c.fillPolygon(ellipse(sx - 4f, sy + lift, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f))
+        for (q in 0 until 7) c0.fillPolygon(ellipse(sx - 4f, sy + lift, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f))
+
+        val c: RigCanvas = if (cat) warp.also { w ->
+            w.out = c0; w.cx = sx; w.cy = sy; w.q = jelly.value.coerceIn(-0.3f, 0.8f); w.sway = sway.value
+            w.melt = 0.10f + 0.12f * sitV + 0.42f * lieV; w.t = time
+        } else c0
 
         // --- тело: от бёдер к груди, одна гладкая форма
         proj(hip); val hipX = sx; val hipY = sy; val hipD = sd
         proj(chest); val chX = sx; val chY = sy; val chD = sd
-        val hipR = pose(34f, 45f, 41f) + br * 0.5f; val chR = pose(41f, 36f, 38f) + br * 0.7f
+        val hipR = (if (cat) pose(43f, 57f, 50f) else if (dog) pose(37f, 47f, 42f) else pose(34f, 45f, 41f)) + br * 0.5f
+        val chR = (if (cat) pose(43f, 47f, 46f) else if (dog) pose(43f, 39f, 40f) else pose(41f, 36f, 38f)) + br * 0.7f
         val body = parts[BODY]
         body.depth = (hipD + chD) / 2f
         body.fur += limb(hipX, hipY, hipR, chX, chY, chR)
@@ -384,27 +419,44 @@ class DrawnFox {
         for (i in 0 until tailN) {
             val t = i / (tailN - 1f)
             val swing = (sin(tailPhase - t * 3.3f) * (8f + 26f * wag) + (turnV * 0.09f).coerceIn(-40f, 40f) * t) * t * (1f - slp * 0.8f)   // при развороте хвост заносит
-            // стоя: назад и вверх, кончик загибается
-            val ax = -66f - t * 88f; val ay = -76f - t * 66f + t * t * 26f; val az = swing
-            // сидя: идёт назад и вбок, потом вперёд по земле вокруг лап
-            val ang = t * 2.35f
-            val bx = -40f - 42f * sin(ang) + 34f * t; val by = -26f + 8f * t; val bz = 20f + 50f * (1f - cos(ang)) * 0.8f + swing * 0.3f
-            // лёжа: по земле назад-вбок
-            val lx = -66f - t * 74f; val ly = -28f + t * 8f; val lz = 10f + 48f * t + swing * 0.5f
-            var x = pose(ax, bx, lx); var y = pose(ay, by, ly); var z = pose(az, bz, lz)
+            var x: Float; var y: Float; var z: Float
+            if (cat) {   // тонкий хвост: стоя — трубой, с крючком; сидя — вокруг лап
+                val hook = smooth((t - 0.6f) / 0.4f)
+                val ang = t * 2.5f
+                x = pose(-70f - 26f * sin(t * 2.2f) - 22f * hook, -44f - 56f * sin(ang) + 74f * t, -62f - 26f * t)
+                y = pose(-64f - 104f * t + 16f * hook, -12f, -14f)
+                z = pose(swing * 0.8f, 22f + 58f * (1f - cos(ang)) * 0.8f + swing * 0.25f, 14f + 44f * t + swing * 0.3f)
+            } else if (dog) {   // короткий хвост бубликом
+                val ang = t * 1.5f
+                x = pose(-62f - 34f * sin(t * 2.4f), -42f - 40f * sin(ang) + 6f * t, -66f - 48f * t)
+                y = pose(-82f - 60f * t, -24f - 6f * t, -28f - 6f * t)
+                z = pose(swing * 1.25f, 14f + 34f * t + swing * 0.9f, 10f + 34f * t + swing * 0.8f)
+            } else {
+                // стоя: назад и вверх, кончик загибается
+                val ax = -66f - t * 88f; val ay = -76f - t * 66f + t * t * 26f; val az = swing
+                // сидя: идёт назад и вбок, потом вперёд по земле вокруг лап
+                val ang = t * 2.35f
+                val bx = -40f - 42f * sin(ang) + 34f * t; val by = -26f + 8f * t; val bz = 20f + 50f * (1f - cos(ang)) * 0.8f + swing * 0.3f
+                // лёжа: по земле назад-вбок
+                val lx = -66f - t * 74f; val ly = -28f + t * 8f; val lz = 10f + 48f * t + swing * 0.5f
+                x = pose(ax, bx, lx); y = pose(ay, by, ly); z = pose(az, bz, lz)
+            }
             // во сне — обёрнут вокруг мордочки
             x = lerp(x, -54f + 116f * t, slp); y = lerp(y, -21f, slp); z = lerp(z, 62f + 10f * sin(t * P2), slp)
             y += -sr * t * 20f
             proj(x, y, z)
-            val r = if (t < 0.62f) lerp(12f, 28f, smooth(t / 0.62f)) else lerp(28f, 5f, ((t - 0.62f) / 0.38f).let { it * it })
+            val r = if (cat) lerp(11.5f, 9f, t) else if (dog) (if (t < 0.5f) lerp(10f, 14.5f, smooth(t / 0.5f)) else lerp(14.5f, 6f, ((t - 0.5f) / 0.5f).let { it * it })) else if (t < 0.62f) lerp(12f, 28f, smooth(t / 0.62f)) else lerp(28f, 5f, ((t - 0.62f) / 0.38f).let { it * it })
             tcx[i] = sx; tcy[i] = sy; tcr[i] = r
             tail.fur += oval(sx, sy, r)
             tailDepth += sd / tailN
         }
         tail.depth = tailDepth + 45f * slp      // во сне укрывается хвостом
         tail.crease = ((tail.depth - bd) / 14f).coerceIn(0f, 1f)
-        tail.paint = { cc ->
-            val m = (tailN * 0.8f).toInt(); val from = (tailN * 0.45f).toInt()
+        tail.paint = if (cat) { cc ->   // полосатый хвост с тёмным кончиком
+            for (i in 0 until tailN) { val t = i / (tailN - 1f); val k = if (t > 0.86f) 1f else smooth((sin(t * 34f) - 0.25f) / 0.5f) * smooth((t - 0.12f) / 0.1f)
+                if (k > 0.03f) cc.fillPolygon(ellipse(tcx[i], tcy[i], tcr[i] + 0.1f, tcr[i] + 0.1f, 20), withAlpha(pal.mark, 0.75f * k)) }
+        } else { cc ->
+            val m = (tailN * 0.8f).toInt(); val from = (tailN * (if (dog) 0.62f else 0.45f)).toInt()
             val r = max(sqrt((tcx[m] - tcx[from]) * (tcx[m] - tcx[from]) + (tcy[m] - tcy[from]) * (tcy[m] - tcy[from])), 24f) + 4f
             val white = (from until tailN).map { ellipse(tcx[it], tcy[it], tcr[it] + 0.2f, tcr[it] + 0.2f, 32) }
             cc.fillShapes(white, tcx[m], tcy[m], r, 0.62f, mix(pal.cream, 0xFFFFFF, 0.4f), pal.cream and 0xFFFFFF)
@@ -419,7 +471,7 @@ class DrawnFox {
             val root = if (front) chest else hip
             val jx = root.x + (if (front) 6f else -4f); val jy = root.y + (if (front) 4f else 0f); val jz = side * (if (front) 19f else 17f)
             // цель лапы на земле
-            var px = if (front) pose(36f, 24f, 72f) else pose(-40f, 4f, -16f)
+            var px = if (front) pose(36f, 24f, if (cat) 62f else 72f) + 24f * bw else pose(-40f, 4f, -16f)
             var py = 0f
             // шаг: рысь — диагональные лапы вместе
             if (wv > 0.01f) {
@@ -433,23 +485,29 @@ class DrawnFox {
             var pz = side * (if (front) 15f else pose(17f, 27f, 24f))
             if (front && stepT >= 0f && side == stepSide) py -= 13f * sin(P2 * stepT / 0.35f)
             // поднятая лапа (машет, умывается, бьёт клубок) — та, что ближе к зрителю
-            val near = if (hc >= 0f) 1f else -1f
+            val near = if (hc > -0.05f) 1f else -1f
             val raised = if (front && side == near) pawUp else 0f
             if (raised > 0.01f) {
                 val lift = if (sitV > 0.5f) 0f else 14f
                 px = lerp(px, pawX, raised); py = lerp(py, pawY + lift, raised); pz = lerp(pz, side * pawZ, raised)
             }
             val ik = ik2(jx, jy, px, py, legL1, legL2, if (front) -1f else 1f)
-            val kx = ik[0]; val ky = ik[1]
+            var kx = ik[0]; var ky = ik[1]; var kz = (jz + pz) / 2f
+            val wk = waveK * raised
+            if (wk > 0.01f) {   // локоть отведён вбок и вниз, предплечье поднято рядом с головой
+                val ex = chest.x + 16f; val ey = chest.y + 2f; val ez = side * 53f; val a = 0.36f + 0.40f * waveSwing
+                kx = lerp(kx, ex, wk); ky = lerp(ky, ey, wk); kz = lerp(kz, ez, wk)
+                px = lerp(px, ex + 6f, wk); py = lerp(py, ey - 45f * cos(a), wk); pz = lerp(pz, ez + side * 45f * sin(a), wk)
+            }
             proj(jx, jy, jz); val ax = sx; val ay = sy; val d0 = sd
-            proj(kx, ky, (jz + pz) / 2f); val bx = sx; val by = sy
+            proj(kx, ky, kz); val bx = sx; val by = sy
             proj(px, py, pz); val cx2 = sx; val cy2 = sy; val d2 = sd
-            proj(px + 7f, py - 6f, pz); val fx2 = sx; val fy2 = sy
+            proj(px + 7f, py - lerp(6f, 2f, wk), pz); val fx2 = sx; val fy2 = sy
             val part = parts[1 + leg]
             val up = if (front) 14f else 16f
             part.fur += limb(ax, ay, up, bx, by, 12f)
-            part.fur += limb(bx, by, 12f, cx2, cy2 - 7f, 10.5f)
-            part.fur += oval(fx2, fy2, 13.5f, 11f)
+            part.fur += limb(bx, by, 12f, cx2, cy2 - lerp(7f, 0f, wk), 10.5f)
+            part.fur += oval(fx2, fy2, 13.5f, lerp(11f, 13f, wk))
             if (!front) {   // бедро задней лапы — круглое, особенно когда сидит
                 proj(hip.x + 2f, hip.y + 4f, side * pose(16f, 24f, 22f))
                 val r = pose(25f, 33f, 30f); part.soft += oval(sx, sy, r)
@@ -459,36 +517,42 @@ class DrawnFox {
             if (front && raised <= 0.15f) bibDepth = max(bibDepth, part.depth)
             part.paint = { cc ->
                 // носочек: тёмный внизу, вверх плавно переходит в мех
-                val sock = listOf(capsule(bx, by, 12.2f, cx2, cy2 - 7f, 10.7f), ellipse(fx2, fy2, 13.7f, 11.2f, 24))
-                cc.fillShapes(sock, fx2, fy2, 44f, 0.42f, pal.sock, pal.sock and 0xFFFFFF)
+                val sock = listOf(capsule(bx, by, 12.2f, cx2, cy2 - lerp(7f, 0f, wk), 10.7f), ellipse(fx2, fy2, 13.7f, lerp(11.2f, 13.2f, wk), 24))
+                cc.fillShapes(sock, fx2, fy2, if (pet == "fox") 44f else 30f, if (pet == "fox") 0.42f else 0.62f, pal.sock, pal.sock and 0xFFFFFF)
+                if (wk > 0.3f && hs > 0.2f) {   // подушечки
+                    val a = smooth((wk - 0.3f) / 0.4f); val pad = withAlpha(0xF2A0A0, a); val t = side * 0.4f * -waveSwing
+                    cc.fillPolygon(ellipse(fx2, fy2 + 3f, 5.6f, 4.4f, 16), pad)
+                    for (q in -1..1) cc.fillPolygon(ellipse(fx2 + q * 5.6f + t * 4f, fy2 - 5f - (if (q == 0) 2f else 0f), 2.4f, 2.7f, 12), pad)
+                }
                 val toe = hs.coerceIn(0f, 1f) * (1f - raised)
-                if (toe > 0.3f) for (q in -1..1 step 2) cc.strokePolyline(floatArrayOf(fx2 + q * 4.2f, fy2 + 4f, fx2 + q * 4.6f, fy2 + 9f), 1.7f, withAlpha(0x2A1510, 0.55f * toe))
+                if (toe > 0.3f) for (q in -1..1 step 2) cc.strokePolyline(floatArrayOf(fx2 + q * 4.2f, fy2 + 4f, fx2 + q * 4.6f, fy2 + 9f), 1.7f, withAlpha(if (pet == "fox") 0x2A1510 else pal.line, 0.55f * toe))
             }
         }
 
         // --- светлая грудка: пятно на груди, огибает её при повороте; спереди — пушится поверх плеч
         val bibPoly = FloatArray(44 * 2)
         run {
-            var seen = false
+            var seen = false; var most = 0f
             for (k in 0 until 44) {
                 val t = 2f * P2 * k / 44f; val ct1 = cos(t); val st1 = sin(t)
                 val jag = if (st1 > 0f) 1f + 0.16f * st1 * abs(sin(t * 5.5f)) else 1f
-                val yaw = ct1 * 0.72f * jag; val pit = 0.12f + st1 * (if (st1 > 0) 0.86f else 0.7f) * jag
+                val yaw = ct1 * (if (cat) 0.55f else 0.72f) * jag; val pit = 0.12f + (if (cat) 0.75f else 1f) * st1 * (if (st1 > 0) 0.86f else 0.7f) * jag
                 val q = chR + 1f
                 proj(chest.x + cos(pit) * cos(yaw) * q, chest.y + sin(pit) * q, cos(pit) * sin(yaw) * q)
                 val dd = sd - chD; var ox = sx - chX; var oy = sy - chY
-                if (dd < 0f) { val l = sqrt(ox * ox + oy * oy).coerceAtLeast(0.01f); ox *= chR / l; oy *= chR / l } else seen = true
+                if (dd < 0f) { val l = sqrt(ox * ox + oy * oy).coerceAtLeast(0.01f); ox *= chR / l; oy *= chR / l } else { seen = true; most = max(most, dd / chR) }
                 bibPoly[k * 2] = chX + ox; bibPoly[k * 2 + 1] = chY + oy
             }
             if (seen) {
-                val cr0 = withAlpha(pal.cream, 1f)
-                body.paint = { cc -> cc.fillPolygon(scale(bibPoly, chX, chY, 1f), cr0) }
-                val a = smooth((hs - 0.2f) / 0.45f)
+                val cr0 = withAlpha(pal.cream, smooth((most - 0.12f) / 0.3f))
+                body.paint = { cc -> cc.fillPolygon(bibPoly, cr0) }
+                val a = smooth((hs - 0.35f) / 0.4f) * (1f - bw)
                 val bib = parts[BIB]; bib.depth = bibDepth + 4f
                 if (a > 0.02f) bib.paint = { cc ->
                     val m = center(bibPoly)
                     cc.fillPolygon(scale(bibPoly, m[0], m[1], 1.05f), withAlpha(pal.cream, a * 0.45f))
                     cc.fillPolygon(bibPoly, withAlpha(pal.cream, a))
+                    if (dog) collar(cc, chest, chX, chY, chD, chR, a)
                 }
             } else parts[BIB].depth = bibDepth + 4f
         }
@@ -533,11 +597,12 @@ class DrawnFox {
         val ears = ArrayList<Ear>()
         for (sd0 in floatArrayOf(1f, -1f)) {
             val back = (if (sd0 > 0) earL else earR).value * rad      // назад
-            val tipLen = 60f
-            headPt(-4f, -headR * 0.60f, sd0 * headR * 0.45f); val ebx = sx; val eby = sy
-            headPt(-8f - tipLen * sin(back) * 0.9f, -headR * 0.70f - tipLen * cos(back), sd0 * (headR * 0.74f + 10f * sin(back))); val tx = sx; val ty = sy
+            if (dog) continue
+            val tipLen = if (cat) 40f else 60f
+            headPt(-4f, -headR * 0.60f, sd0 * headR * (if (cat) 0.54f else 0.45f)); val ebx = sx; val eby = sy
+            headPt(-8f - tipLen * sin(back) * 0.9f, -headR * 0.70f - tipLen * cos(back), sd0 * (headR * (if (cat) 0.84f else 0.74f) + 10f * sin(back))); val tx = sx; val ty = sy
             val dirx = tx - ebx; val diry = ty - eby; val dl = max(1f, sqrt(dirx * dirx + diry * diry))
-            val hw = 17f + 7f * abs(faceZ)
+            val hw = if (cat) 18f + 6f * abs(faceZ) else 17f + 7f * abs(faceZ)
             val nxp = -diry / dl * hw; val nyp = dirx / dl * hw
             val tri = floatArrayOf(ebx - nxp, eby - nyp, tx, ty, ebx + nxp, eby + nyp)
             // внутренняя сторона: раскрывается, когда ухо смотрит на зрителя
@@ -551,9 +616,21 @@ class DrawnFox {
             ears += e
             head.fur += Shape(2, e.poly)
         }
+        // висячие ушки собачки: качаются, растут сбоку; дальнее — за головой, ближнее — поверх
+        val flops = ArrayList<Pair<Shape, Float>>()
+        if (dog) for (sd0 in floatArrayOf(1f, -1f)) {
+            val e = (if (sd0 > 0) earL else earR)
+            val flare = (16f - e.value * 0.5f - e.velocity * 0.02f + 14f * stretchS.value).coerceIn(-4f, 62f) * rad
+            headPt(-6f, -headR * 0.56f, sd0 * headR * 0.74f); val rx = sx; val ry = sy; val n = (sd - hd) / headR
+            headPt(-8f - 0.3f * e.value, -headR * 0.56f + 52f * cos(flare), sd0 * (headR * 0.86f + 52f * sin(flare)))
+            val f = limb(rx, ry, 12f, sx, sy, 18.5f)
+            flops += f to smooth((n + 0.24f) / 0.07f); head.extra += f
+        }
         // щёки шире лба, по бокам пушок
         for (q in floatArrayOf(1f, -1f)) {
+            if (cat) { headPt(6f, 14f, q * 31f); head.fur += oval(sx, sy, 41f, 37f); continue }
             headPt(8f, 15f, q * 25f); head.fur += oval(sx, sy, 41f, 40f)
+            if (dog) continue
             val t = FloatArray(10)
             headPt(-2f, 2f, q * headR * 0.98f); t[0] = sx; t[1] = sy
             headPt(-4f, 27f, q * headR * 1.38f); t[2] = sx; t[3] = sy
@@ -570,28 +647,30 @@ class DrawnFox {
         headPt(12f, -headR * 1.03f, -6f); tu[8] = sx; tu[9] = sy
         headPt(12f, -headR * 1.15f, -13f); tu[10] = sx; tu[11] = sy
         headPt(8f, -headR * 0.78f, -17f); tu[12] = sx; tu[13] = sy
-        head.fur += Shape(2, round(tu))
+        if (!cat) head.fur += Shape(2, round(tu))
         val skull = oval(hx, hy, headR)
         head.fur += skull
-        headPt(headR * 0.62f, 18f, 0f); val s0x = sx; val s0y = sy
-        headPt(headR * 1.08f, 17f, 0f)
-        val snout = limb(s0x, s0y, 21f, sx, sy, 12.5f)
+        headPt(headR * (if (cat) 0.72f else 0.62f), if (cat) 21f else 18f, 0f); val s0x = sx; val s0y = sy
+        headPt(headR * (if (cat) 0.93f else if (dog) 1.14f else 1.08f), if (cat) 20f else if (dog) 20f else 17f, 0f)
+        val snout = if (cat) limb(s0x, s0y, 19f, sx, sy, 13f) else if (dog) limb(s0x, s0y, 26f, sx, sy, 18.5f) else limb(s0x, s0y, 21f, sx, sy, 12.5f)
         head.extra += snout
-        headPt(headR * 1.22f, 9f, 0f); val nx = sx; val ny = sy
+        headPt(headR * (if (cat) 1.10f else if (dog) 1.40f else 1.22f), if (cat) 12f else if (dog) 7f else 9f, 0f); val nx = sx; val ny = sy
         val snoutVis = smooth((faceZ + 0.22f) / 0.24f)          // при развороте носик плавно уходит за голову
-        val skullPolys = head.fur.subList(2, head.fur.size).map { poly(it, 0f) }
+        val skullPolys = head.fur.subList(ears.size, head.fur.size).map { poly(it, 0f) }
 
         head.paint = { cc ->
             // --- уши: розовое внутри, тёмный кончик растворяется в мехе
             for (e in ears) {
-                glow(cc, e.poly, e.tx, e.ty, e.len * 0.62f, 0.3f, pal.sock)
+                if (!cat) glow(cc, e.poly, e.tx, e.ty, e.len * 0.62f, 0.3f, pal.sock)
                 cc.fillShapes(listOf(e.inner), e.bx, e.by, e.len, 0.25f, mix(pal.earIn, pal.cream, 0.45f), pal.earIn)
             }
+            for (f in flops) flop(cc, f.first, 1f)
             // носик сзади: виден только краешек из-за головы
             fun muzzle(a: Float) {
                 cc.fillPolygon(poly(snout, 0f), withAlpha(pal.cream, a))
-                val nw = 8.2f * (0.72f + 0.28f * max(0f, faceZ))
-                cc.fillPolygon(ellipse(nx, ny, nw, 6f, 20), withAlpha(0x3A1D16, a))
+                val nw = (if (cat) 6.2f else if (dog) 10.5f else 8.2f) * (0.72f + 0.28f * max(0f, faceZ))
+                if (cat) cc.fillPolygon(round(floatArrayOf(nx - nw, ny - 3.4f, nx + nw, ny - 3.4f, nx, ny + 5f)), withAlpha(0xE27F8B, a))
+                else cc.fillPolygon(ellipse(nx, ny, nw, if (dog) 7.6f else 6f, 20), withAlpha(0x3A1D16, a))
                 cc.fillPolygon(ellipse(nx - 2.2f, ny - 2.2f, 2.8f, 1.6f, 12), withAlpha(0xFFFFFF, a * 0.75f))
             }
             if (snoutVis < 1f) muzzle(1f)
@@ -599,12 +678,26 @@ class DrawnFox {
             // мягкий блик на лбу
             glow(cc, poly(skull, 0f), hx - 20f, hy - 34f, 46f, 0f, 0x38FFFFFF)
 
+            if (cat) {   // полоски на лбу и на щеках
+                for (q in -1..1) { val o = FloatArray(12); var ok = true
+                    for (i in 0 until 6) { if (onHead(q * (13f + i * 0.8f), -78f + i * (if (q == 0) 7.5f else 6f)) < 0f) ok = false; o[i * 2] = sx; o[i * 2 + 1] = sy }
+                    if (ok) cc.strokePolyline(o, 5.2f, withAlpha(pal.mark, 0.7f)) }
+                for (q in -1..1) { val o = FloatArray(12); var ok = true
+                    for (i in 0 until 6) { if (onHead(180f + q * 15f, -62f + i * 9f) < 0.05f) ok = false; o[i * 2] = sx; o[i * 2 + 1] = sy }
+                    if (ok) cc.strokePolyline(o, 5.2f, withAlpha(pal.mark, 0.6f)) }
+                for (q in floatArrayOf(1f, -1f)) for (l in 0..1) { val o = FloatArray(10); var ok = true
+                    for (i in 0 until 5) { if (onHead(q * (58f + i * 6f), 2f + l * 13f - i * 1.5f) < 0.02f) ok = false; o[i * 2] = sx; o[i * 2 + 1] = sy }
+                    if (ok) cc.strokePolyline(o, 4f, withAlpha(pal.mark, 0.55f)) }
+            }
+            if (dog) for (l in 0 until 3) patch(27f, -7f, 21f + (2 - l) * 2f, 25f + (2 - l) * 2f)?.let { cc.fillPolygon(it, withAlpha(pal.mark, if (l == 2) 0.9f else 0.35f)) }   // пятно у глаза
             // --- светлая маска: щёчки и мордочка, край мягкий
             for (l in 0 until 3) {
                 val g = (2 - l) * 2.2f; val a = if (l == 2) 1f else 0.38f
                 val m = ArrayList<FloatArray>()
-                for (q in floatArrayOf(1f, -1f)) { patch(q * 33f, 27f, 27f + g, 19f + g)?.let { m += it }; patch(q * 47f, 16f, 13f + g, 15f + g)?.let { m += it } }
-                patch(0f, 27f, 24f + g, 20f + g)?.let { m += it }
+                if (cat) for (q in floatArrayOf(1f, -1f)) patch(q * 16f, 26f, 20f + g, 15f + g)?.let { m += it }
+                else if (dog) { for (q in floatArrayOf(1f, -1f)) patch(q * 20f, 29f, 24f + g, 19f + g)?.let { m += it }; patch(0f, -14f, 8f + g, 40f + g)?.let { m += it } }
+                else for (q in floatArrayOf(1f, -1f)) { patch(q * 33f, 27f, 27f + g, 19f + g)?.let { m += it }; patch(q * 47f, 16f, 13f + g, 15f + g)?.let { m += it } }
+                patch(0f, 27f, (if (cat) 15f else 24f) + g, (if (cat) 13f else 20f) + g)?.let { m += it }
                 if (m.isNotEmpty()) cc.fillShapes(m, hx, hy, 0f, 0f, withAlpha(pal.cream, a), withAlpha(pal.cream, a))
             }
             if (snoutVis > 0.01f) muzzle(snoutVis)
@@ -615,8 +708,8 @@ class DrawnFox {
             // --- ротик: закрытый «ω» или открытая пасть с язычком
             if (faceZ > 0.02f) {
                 val a = smooth(faceZ / 0.2f); val mo = mouthOpen
-                headPt(headR * 1.12f, 24f, 0f); val mmx = sx; val mmy = sy
-                val mw = 8.5f * (0.45f + 0.55f * faceZ.coerceIn(0f, 1f)); val ink = withAlpha(pal.line, a)
+                headPt(headR * (if (cat) 1.03f else if (dog) 1.27f else 1.12f), if (cat) 20f else if (dog) 27f else 24f, 0f); val mmx = sx; val mmy = sy
+                val mw = (if (dog) 11f else 8.5f) * (0.45f + 0.55f * faceZ.coerceIn(0f, 1f)); val ink = withAlpha(pal.line, a)
                 if (mo > 0.08f) {
                     val mh = 3f + 13f * mo; val n = 14
                     val mp = FloatArray((n + 1) * 2)
@@ -631,6 +724,15 @@ class DrawnFox {
                 }
             }
 
+            if (cat) for (q in floatArrayOf(1f, -1f)) {   // усы
+                val a = smooth((onHead(q * 38f, 24f) + 0.05f) / 0.3f)
+                if (a > 0.03f) for (l in 0..2) {
+                    headPt(headR * 0.80f, 19f + l * 5f, q * 30f); val ax = sx; val ay = sy
+                    headPt(headR * 0.74f, 13f + l * 10f, q * 58f); val mx = sx; val my = sy
+                    headPt(headR * 0.60f, 11f + l * 13f + 2f * sin(time * 2f + l), q * 84f)
+                    cc.strokePolyline(floatArrayOf(ax, ay, mx, my, sx, sy), 1.5f, withAlpha(pal.line, 0.5f * a))
+                }
+            }
             // --- глаза: большие, влажные; при повороте головы сужаются вместе с ней
             for (q in floatArrayOf(1f, -1f)) {
                 val ew0 = 13.6f; val eh0 = 18f; val ey0 = -5f; val eyw = q * 26f
@@ -646,7 +748,7 @@ class DrawnFox {
                     for (i in 0 until m) { val u = -1f + 2f * i / (m - 1); onHead(eyw + u * w, y0 + bend * (1f - u * u) * k + slope * u); o[i * 2] = sx; o[i * 2 + 1] = sy }
                     return o
                 }
-                val ink = withAlpha(0x3A1D16, vis)
+                val ink = withAlpha(if (cat) 0x23222C else 0x3A1D16, vis)
                 // бровки: светлые пятнышки, у сердитого и грустного — чёрточки
                 val brow = when (expression) { "annoyed" -> 1f; "sad" -> -1f; else -> 0f }
                 val browUp = if (expression == "surprised" || expression == "curious") 6f else 0f
@@ -663,8 +765,8 @@ class DrawnFox {
                     val gx = pupilX.value * 3f * (if (hs >= 0f) -1f else 1f); val gy = pupilY.value * 2.4f
                     patch(eyw, ey0, ew + 1.4f, eh + 1.2f, top - 1.4f)?.let { cc.fillPolygon(it, ink) }
                     onHead(eyw + gx, ey0 + gy + eh * 0.62f); val ix = sx; val iy = sy
-                    patch(eyw + gx * 0.5f, ey0 + gy * 0.5f, ew * 0.86f, eh * 0.86f, top)?.let { cc.fillShapes(listOf(it), ix, iy, eh * 1.25f, 0.05f, withAlpha(mix(pal.iris, 0xFFFFFF, 0.22f), vis), withAlpha(0x2A130C, vis)) }
-                    patch(eyw + gx, ey0 + gy - 1f, ew * 0.46f, eh * 0.5f, top)?.let { cc.fillPolygon(it, withAlpha(0x170A06, vis)) }
+                    patch(eyw + gx * 0.5f, ey0 + gy * 0.5f, ew * 0.86f, eh * 0.86f, top)?.let { cc.fillShapes(listOf(it), ix, iy, eh * 1.25f, 0.05f, withAlpha(mix(pal.iris, 0xFFFFFF, if (cat) 0.35f else 0.22f), vis), withAlpha(if (cat) mix(pal.iris, 0x10200C, 0.55f) else 0x2A130C, vis)) }
+                    patch(eyw + gx, ey0 + gy - 1f, ew * (if (cat) 0.36f else 0.46f), eh * (if (cat) 0.6f else 0.5f), top)?.let { cc.fillPolygon(it, withAlpha(0x170A06, vis)) }
                     // блики — главное в «живом» взгляде; всегда с одной стороны, как от одного окна
                     val hl = smooth((open - 0.35f) / 0.4f) * vis
                     if (hl > 0.03f) {
@@ -684,6 +786,7 @@ class DrawnFox {
                     cc.strokePolyline(line(if (joy) 1f else -1f, if (joy) -8f else 6f, ew), 2.7f, ink)
                 }
             }
+            for (f in flops) if (f.second > 0.02f) flop(cc, f.first, f.second)
         }
 
         // --- порядок: дальнее раньше, с запасом — соседние части не перескакивают туда-сюда
@@ -714,6 +817,23 @@ class DrawnFox {
             if (i == BODY) bodyDone = true
         }
 
+        fly?.let { b ->
+            val flap = 0.25f + 0.75f * abs(sin(time * 17f)); val y = b[1] + 3f * sin(time * 8f)
+            for (q in -1..1 step 2) { for (l in 0..1) { val g = if (l == 0) 1.6f else 0f; val col = if (l == 0) 0xFF3B4C8A.toInt() else if (q < 0) 0xFF7FA6FF.toInt() else 0xFF9DBBFF.toInt()
+                c0.fillPolygon(ellipse(b[0] + q * 7f * flap, y - 4f, 7.5f * flap + g, 8.5f + g, 16), col); c0.fillPolygon(ellipse(b[0] + q * 5f * flap, y + 5f, 5f * flap + g, 5.5f + g, 14), col) } }
+            c0.fillPolygon(capsule(b[0], y - 7f, 1.6f, b[0], y + 7f, 1.2f), 0xFF2B3357.toInt())
+        }
+        // --- рука гладит по голове
+        val hv = handS.value.coerceIn(0f, 1f)
+        if (hv > 0.02f) {
+            val ph = sin(time * 3.1f); val x = hx + 6f + 24f * ph; val y = hy - headR * 0.98f + 5f * ph * ph - 60f * (1f - hv); val a = hv
+            val sh = listOf(oval(x, y, 19f, 13f), limb(x + 10f, y - 3f, 11f, x + 34f, y - 30f, 12f),
+                limb(x - 8f, y - 3f, 7f, x - 27f, y + 5f, 6f), limb(x - 7f, y + 3f, 7f, x - 23f, y + 13f, 6f), limb(x - 1f, y + 6f, 7f, x - 13f, y + 18f, 6f), limb(x + 9f, y + 6f, 6.5f, x + 3f, y + 19f, 5.5f))
+            c.fillShapes(sh.map { poly(it, LW) }, 0f, 0f, 0f, 0f, 0, withAlpha(0x8A5A44, a))
+            c.fillShapes(sh.map { poly(it, 0f) }, x - 8f, y - 12f, 60f, 0.1f, withAlpha(0xFFE9D6, a), withAlpha(0xF3B892, a))
+            for (k in 0..2) c.strokePolyline(floatArrayOf(x - 12f + k * 7f, y + 2f + k * 3f, x - 20f + k * 8f, y + 8f + k * 4f), 1.4f, withAlpha(0x8A5A44, 0.45f * a))
+            c.fillShapes(listOf(capsule(x + 27f, y - 22f, 14.5f, x + 38f, y - 35f, 15.5f)), 0f, 0f, 0f, 0f, 0, withAlpha(0x4F86C6, a))
+        }
         for (h1 in hearts) {
             val u = h1[3] / h1[4]
             val al = (if (u < 0.2f) u / 0.2f else 1f - smooth((u - 0.4f) / 0.6f)) * 255
@@ -736,6 +856,49 @@ class DrawnFox {
             }
         }
     }
+
+    private fun flop(c: RigCanvas, s: Shape, a: Float) {
+        val m = palette.mark; val col = withAlpha(palette.line, 0.16f * a)
+        for (l in 0 until 3) c.fillPolygon(poly(s, LW * (1f - l * 0.3f)), col)
+        c.fillShapes(listOf(poly(s, 0f)), s.a[0], s.a[1], 78f, 0.05f, withAlpha(mix(m, 0xFFFFFF, 0.18f), a), withAlpha(mix(m, 0, 0.12f), a))
+    }
+    /** Ошейник с медалькой. */
+    private fun collar(c: RigCanvas, ch: P, x0: Float, y0: Float, d0: Float, r: Float, a: Float) {
+        val n = 15; val o = FloatArray(n * 2)
+        for (i in 0 until n) { val yaw = -1.5f + 3f * i / (n - 1); val pit = -0.42f + 0.34f * cos(yaw); val q = r + 1f
+            proj(ch.x + cos(pit) * cos(yaw) * q, ch.y + sin(pit) * q, cos(pit) * sin(yaw) * q)
+            if (sd < d0) { val ox = sx - x0; val oy = sy - y0; val l = sqrt(ox * ox + oy * oy).coerceAtLeast(0.01f); sx = x0 + ox * r / l; sy = y0 + oy * r / l }
+            o[i * 2] = sx; o[i * 2 + 1] = sy }
+        c.strokePolyline(o, 8.5f, withAlpha(0x1F6E72, a)); c.strokePolyline(o, 5.5f, withAlpha(0x38A6A5, a))
+        val x = o[n / 2 * 2]; val y = o[n / 2 * 2 + 1] + 9f
+        c.fillPolygon(ellipse(x, y, 7.5f, 7.5f, 20), withAlpha(0x9A6A12, a)); c.fillPolygon(ellipse(x, y, 5.6f, 5.6f, 20), withAlpha(0xFFD35A, a)); c.fillPolygon(ellipse(x - 1.6f, y - 1.8f, 1.8f, 1.4f, 10), withAlpha(0xFFFFFF, 0.8f * a))
+    }
+
+    /** Желе: всё нарисованное тянется, сплющивается и качается вокруг точки на земле. */
+    private class Warp : RigCanvas {
+        lateinit var out: RigCanvas
+        var cx = 0f; var cy = 0f; var q = 0f; var sway = 0f; var melt = 0f; var t = 0f
+        private fun map(p: FloatArray): FloatArray {
+            val o = FloatArray(p.size); var i = 0
+            val wide = 1f / sqrt(1f + q)
+            while (i < p.size) {
+                val h = cy - p[i + 1]; val u = (h / 200f).coerceIn(-0.2f, 1.3f); val low = (1f - u / 0.55f).coerceIn(0f, 1f)
+                o[i] = cx + (p[i] - cx) * (wide + melt * low * low * (3f - 2f * low)) + sway * u * u + 1.3f * sin(t * 2.4f + h * 0.03f)
+                o[i + 1] = cy - h * (1f + q * (if (h > 0f) 1f else 0f)); i += 2
+            }
+            return o
+        }
+        override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {}
+        override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {}
+        override fun pushClip(poly: FloatArray) = out.pushClip(map(poly))
+        override fun popClip() = out.popClip()
+        override fun fillPolygon(poly: FloatArray, argb: Int) = out.fillPolygon(map(poly), argb)
+        override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) = out.strokePolyline(map(pts), width, argb)
+        override fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) {
+            val m = map(floatArrayOf(cx, cy)); out.fillShapes(polys.map { map(it) }, m[0], m[1], r, hold, inner, outer)
+        }
+    }
+    private val warp = Warp()
 
     /** Контур фигуры, расширенный на [w]. */
     private fun poly(s: Shape, w: Float): FloatArray = when (s.kind) {
