@@ -97,9 +97,11 @@ class Climber(
     private val stand: FloatArray, private val screen: FloatArray,
     private val rnd: Random = Random.Default,
     /** Место, куда сейчас нельзя (оттуда отодвинули). */
-    private val blocked: (Float, Float) -> Boolean = { _, _ -> false }
+    private val blocked: (Float, Float) -> Boolean = { _, _ -> false },
+    /** Вместо лазанья показать один прикол из [Gags.ALL] и закончить. */
+    gag: String? = null
 ) {
-    private class Move(val kind: String, val x: Float = 0f, val y: Float = 0f, val roll: Float = 0f, val bar: Bar? = null, val sec: Float = 0f, val v: Float = 0f)
+    private class Move(val kind: String, val x: Float = 0f, val y: Float = 0f, val roll: Float = 0f, val bar: Bar? = null, val sec: Float = 0f, val v: Float = 0f, val name: String = "")
 
     // ---- что показывать ----
     var roll = 0f; private set
@@ -116,9 +118,12 @@ class Climber(
     var lookX = Float.NaN; private set
     var lookY = Float.NaN; private set
     var done = false; private set
-    private var impulse: String? = null
+    private val impulses = ArrayDeque<String>()
+    private var impulse: String?
+        get() = impulses.firstOrNull()
+        set(v) { if (v != null && impulses.size < 4) impulses += v }
     /** Разовое движение для рига (startle, shake…) — забрать один раз. */
-    fun takeImpulse(): String? { val i = impulse; impulse = null; return i }
+    fun takeImpulse(): String? = impulses.removeFirstOrNull()
     /** Стоит на полоске (для проверок). */
     val onBar: Bar? get() = bar
 
@@ -131,6 +136,53 @@ class Climber(
     private val seen = ArrayList<Bar>()
     private var lost = 0
     private var wantAt = Float.NaN
+
+    init { if (gag != null) { left = 0; show(gag) } }
+
+    /** Прикол с места, где стоит. */
+    private fun show(gag: String) {
+        val room = if (x < (stand[0] + stand[2]) / 2f) 1f else -1f
+        when (gag) {
+            "coyote" -> {   // разбежался — и дальше по воздуху, пока не посмотрит вниз
+                val x1 = clampX(x + room * size * 0.7f); val up = clampY(min(y - size * 0.8f, stand[3] - size * 1.15f))
+                queue += Move("dash", x1, y, v = size * 1.7f)
+                offLedge(room, up, x1, y, null)
+            }
+            "splat" -> {   // с разбега в край экрана
+                val d = -room; val wall = if (d > 0) screen[2] - size * 0.3f else screen[0] + size * 0.3f
+                val from = clampX(wall - d * size * 1.7f)
+                if (abs(from - x) > size * 0.2f && (wall - x) * d < size * 1.4f) queue += go(from, y)
+                queue += Move("aim", wall, y - size * 0.3f, sec = 0.5f)
+                queue += Move("dash", wall, y, v = size * 2.7f)
+                queue += act(if (d > 0) "splatR" else "splatL")
+                queue += go(clampX(wall - d * size * 0.6f), clampY(y + size * 0.3f))
+            }
+            else -> queue += act(gag)
+        }
+    }
+    private fun act(name: String) = Move("act", sec = (Gags.LEN[name] ?: 1f) + 0.08f, name = name)
+
+    /** По воздуху от ([x1]) на уровень [up], завис, посмотрел вниз — и упал на [down]. */
+    private fun offLedge(dir: Float, up: Float, x1: Float, down: Float, b: Bar?, to: Float = clampX(x1 + dir * size * 1.25f)) {
+        queue += Move("airrun", to, up, v = size * 1.5f)
+        queue += Move("hover", sec = 1.75f)
+        queue += Move("drop", to, down, bar = b)
+        if (down - up > size * 0.45f) queue += act("pancake")
+    }
+
+    /** Полка кончается, а рядом пусто — есть где пробежать по воздуху. */
+    private fun ledge(b: Bar): (() -> Unit)? {
+        for (d in listOf(1f, -1f).shuffled(rnd)) {
+            val end = if (d > 0) b.to else b.from
+            val to = end + d * size * 0.95f
+            if (abs(end - x) > size * 3f || to < stand[0] || to > stand[2] || end < stand[0] || end > stand[2]) continue
+            val q = bars.filter { !it.vertical && it !== b && it.at > y + size * 0.6f && it.at < y + size * 3f && spot(it, to) == to }.minByOrNull { it.at }
+            val down = q?.at ?: clampY(y + size * 1.4f)
+            if (down - y < size * 0.6f || blocked(to, down)) continue
+            return { queue += Move("dash", end, y, v = size * 1.6f); offLedge(d, y, end, down, q, to) }
+        }
+        return null
+    }
 
     /** Есть ли вообще куда залезть отсюда. */
     val possible: Boolean get() = bars.any { !it.vertical && spot(it, x) != null } || bars.any { it.vertical && climbable(it) != null }
@@ -202,6 +254,7 @@ class Climber(
         }
         opts += 0.55f to { queue += Move("peek", sec = 1.4f + rnd.nextFloat() * 1.6f); Unit }
         opts += 0.3f to { queue += Move("sit", sec = 1.6f + rnd.nextFloat() * 2f); Unit }
+        ledge(b)?.let { opts += 0.35f to it }
         opts += 0.16f to { queue += Move("wobble", sec = 1f); queue += Move("slip"); Unit }
         jumps(b).forEach { (w, m) -> opts += w to { approach(b, m); Unit } }
         pick(opts)
@@ -319,8 +372,11 @@ class Climber(
         t += dt
         speed = 0f
         val over = step(m, dt)
-        if (over && cur === m) { cur = null; air = false; crouch = 0f; stretch = 0f }
+        if (over && cur === m) { cur = null; air = air && queue.firstOrNull()?.kind in FLY; crouch = 0f; stretch = 0f }
     }
+
+    private val FLY = setOf("airrun", "hover", "drop")
+    private var v0 = 0f
 
     private fun start(m: Move) {
         lookX = Float.NaN; lookY = Float.NaN; crouch = 0f; stretch = 0f; pose = "stand"
@@ -334,6 +390,11 @@ class Climber(
             "wobble" -> { face = "surprised"; impulse = "startle" }
             "slide" -> { face = "surprised"; impulse = "startle" }
             "slip" -> { face = "surprised"; bar?.let { val me = it; bar = me }; fall(); }
+            "dash" -> { pose = "walk"; face = "excited"; if (abs(m.x - x) > 1f) heading = if (m.x > x) 0f else 180f }
+            "airrun" -> { pose = "walk"; face = "excited"; air = true; bar = null; wantAt = Float.NaN }
+            "hover" -> { pose = "walk"; face = "excited"; air = true }
+            "drop" -> { face = "surprised"; air = true; heading = 90f }
+            "act" -> { pose = "sit"; heading = 90f; face = "happy"; impulse = m.name }
             "end" -> done = true
         }
     }
@@ -378,6 +439,31 @@ class Climber(
             val u = smooth(t / m.sec); y = y0 + (m.y - y0) * u; crouch = 0.4f; t >= m.sec
         }
         "slip" -> true
+        "dash", "airrun" -> {   // бежит, не притормаживая
+            val total = max(1f, abs(m.x - x0)); val v = m.v * (if (m.kind == "airrun") 1f else min(1f, 0.35f + t * 2.5f))
+            val s = min(abs(m.x - x), v * dt); x += sign(m.x - x) * s
+            y = y0 + (m.y - y0) * smooth(abs(x - x0) / total)
+            speed = v; v0 = v
+            val o = abs(m.x - x) < 0.5f; if (o) { x = m.x; y = m.y }; o
+        }
+        "hover" -> {   // лапы ещё бегут… улыбается тебе… смотрит вниз… ой
+            speed = v0 * (1f - smooth(t / 0.55f)); y = y0 + size * 0.02f * sin(t * 6f) * min(1f, t * 3f)
+            if (t > 0.45f) heading = 90f
+            face = if (t < 0.85f) "happy" else if (t < 1.35f) "curious" else "surprised"
+            if (t in 0.85f..1.35f) { lookX = x; lookY = y + size * 3f } else { lookX = Float.NaN; lookY = Float.NaN }
+            if (t - dt < 1.35f && t >= 1.35f) impulse = "startle"
+            t >= m.sec
+        }
+        "drop" -> {
+            val f = 0.24f + 0.15f * kotlin.math.sqrt(max(0f, m.y - y0) / size); val u = min(1f, t / f)
+            y = y0 + (m.y - y0) * u * u; stretch = 0.65f
+            if (u >= 1f) { air = false; bar = m.bar; stretch = 0f; impulse = "land" }
+            u >= 1f
+        }
+        "act" -> {
+            if (m.name.startsWith("splat")) y = y0 + (clampY(y0 + size * 0.3f) - y0) * smooth((t - 0.45f) / 0.8f)      // сползает по краю
+            t >= m.sec
+        }
         else -> t >= m.sec
     }
 }

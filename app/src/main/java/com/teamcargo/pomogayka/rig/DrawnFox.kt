@@ -83,12 +83,16 @@ class DrawnFox {
     var pawHold = 0f
     /** Кружится голова или обморок — не стоит запускать другие действия. */
     /** Сейчас что-то делает: рисовать на полной частоте; иначе хватает и половины. */
-    val lively get() = busy || waveT >= 0f || groomT >= 0f || batT >= 0f || yawnT >= 0f || shakeT >= 0f || listenT >= 0f || startleT >= 0f || sniffT >= 0f || stepT >= 0f || pawUp > 0.03f || paceV > 8f || abs(turnV) > 6f
-    val busy get() = faintT >= 0f || dizzyT >= 0f
+    val lively get() = busy || gag.on || waveT >= 0f || groomT >= 0f || batT >= 0f || yawnT >= 0f || shakeT >= 0f || listenT >= 0f || startleT >= 0f || sniffT >= 0f || stepT >= 0f || pawUp > 0.03f || paceV > 8f || abs(turnV) > 6f
+    val busy get() = faintT >= 0f || dizzyT >= 0f || gag.busy
     /** Куда смотреть: -1..1 по горизонтали (влево-вправо на экране) и вертикали. */
     var lookX = 0f
     var lookY = 0f
     var expression = "neutral"
+    private val gag = Gag()
+    private val mood get() = gag.face ?: expression
+    /** Прервать мультяшный прикол (взяли на руки, отвлекли). */
+    fun stopGag() = gag.stop()
     /** Мурчит 0..1. */
     var purr = 0f
     /** Хвост: размах 0..1 и частота. */
@@ -210,6 +214,7 @@ class DrawnFox {
             "heart" -> spawnHeart()
             "bang", "quest", "bulb", "note", "drop" -> mark(name)
             "hearts" -> repeat(4) { spawnHeart() }
+            in Gags.LEN -> { gag.start(name); waveT = -1f; groomT = -1f; yawnT = -1f; dizzyT = -1f; batT = -1f }
         }
     }
 
@@ -234,7 +239,8 @@ class DrawnFox {
         val pi2 = 2f * PI.toFloat()
 
         // --- разворот: по кратчайшей дуге, голова ведёт, тело догоняет
-        val aim = napping(dt)
+        gag.update(dt); gag.fire?.let { gag.fire = null; impulse(it) }
+        val aim = napping(dt).let { if (gag.heading.isNaN()) it else gag.heading }
         val diff = ((aim - turn) % 360f + 540f) % 360f - 180f
         turnV += (diff * 42f - turnV * 12.5f) * dt
         turn = (turn + turnV * dt + 360f) % 360f
@@ -289,6 +295,7 @@ class DrawnFox {
                 else -> { if (shakeT < 0f && t - dt < 4.2f) shakeT = 0f; if (t > 5f) faintT = -1f }
             }
         }
+        if (gag.busy) { wantSit = 1f; wantLie = 0f; slpWant = 0f; yawAdd += gag.yaw; pitch += gag.pitch; ear += gag.ear; mo = max(mo, gag.mouth); st = max(st, gag.stars); swirl = swirl || gag.swirl }
         swirlK = (swirlK + (if (swirl) dt else -dt) * 7f).coerceIn(0f, 1f)   // спирали включаются через моргание
         stars += (st - stars) * min(1f, dt * 7f)
         figTilt += (tilt - figTilt) * min(1f, dt * 25f)
@@ -315,7 +322,7 @@ class DrawnFox {
         if (nextBlink <= 0f && blinkT < 0f) { blinkT = 0f; nextBlink = if (Random.nextFloat() < 0.15f) 0.3f else 2f + Random.nextFloat() * 4f }
         var blink = 0f
         if (blinkT >= 0f) { blinkT += dt; blink = if (blinkT < 0.07f) blinkT / 0.07f else if (blinkT < 0.2f) 1f - (blinkT - 0.07f) / 0.13f else { blinkT = -1f; 0f } }
-        val closed = when (expression) { "content" -> 1f; "sleepy" -> 0.5f; "sad" -> 0.2f; "annoyed" -> 0.35f; else -> 0f }
+        val closed = when (mood) { "content" -> 1f; "sleepy" -> 0.5f; "sad" -> 0.2f; "annoyed" -> 0.35f; else -> 0f }
         eyeOpen.target = 1f - max(max(blink, closed), max(max(lid, eyesOverride), max(sleepS.value, purr)))
         nextGlance -= dt
         if (nextGlance <= 0f) { glanceX = Random.nextFloat() * 1.4f - 0.7f; glanceY = Random.nextFloat() * 0.7f - 0.35f; nextGlance = 2f + Random.nextFloat() * 4f }
@@ -327,16 +334,16 @@ class DrawnFox {
         // голова поворачивается за взглядом; в профиль чуть развёрнута к зрителю; при развороте опережает тело
         val toViewer = 26f * cos(ha) * ((sin(ha) + 0.5f) / 0.5f).coerceIn(0f, 1f)
         headYaw.target = ((-lx * 34f * sin(ha) + toViewer) * (1f - sleepS.value) + (diff * 0.5f).coerceIn(-45f, 45f) + headTurn) * (1f - pawUp * 0.5f)
-        headPitch.target = ly * 14f + pitch + (when (expression) { "sad" -> 11f; "sleepy" -> 7f; else -> 0f })
+        headPitch.target = ly * 14f + pitch + (when (mood) { "sad" -> 11f; "sleepy" -> 7f; else -> 0f })
 
         // --- пасть и язычок
-        if (expression == "excited") { mo = max(mo, 0.5f + 0.1f * sin(time * pi2 * 3f)); tg = max(tg, 0.55f) }
-        if (expression == "happy") mo = max(mo, 0.35f)
-        if (expression == "surprised") mo = max(mo, 0.22f)
+        if (mood == "excited") { mo = max(mo, 0.5f + 0.1f * sin(time * pi2 * 3f)); tg = max(tg, 0.55f) }
+        if (mood == "happy") mo = max(mo, 0.35f)
+        if (mood == "surprised") mo = max(mo, 0.22f)
         mouthOpen += (mo - mouthOpen) * min(1f, dt * 14f); tongue += (tg - tongue) * min(1f, dt * 14f)
 
         // --- уши: назад, когда грустит, мурчит, спит и на бегу; живые подёргивания
-        val earBase = when (expression) { "sad" -> 30f; "content" -> 14f; "annoyed" -> 30f; "surprised", "curious" -> -10f; "sleepy" -> 18f; else -> 0f } +
+        val earBase = when (mood) { "sad" -> 30f; "content" -> 14f; "annoyed" -> 30f; "surprised", "curious" -> -10f; "sleepy" -> 18f; else -> 0f } +
             16f * purr + 18f * sleepS.value + ear + min(22f, v * 0.035f) + abs(turnV) * 0.02f
         earL.target = earBase; earR.target = earBase
         nextFlick -= dt
@@ -358,7 +365,7 @@ class DrawnFox {
             nextPuff = 0.13f + Random.nextFloat() * 0.06f
             if (marks.size < 14) marks += Mark("puff", 200f - 50f * cos(ha), 388f - Random.nextFloat() * 5f, -paceV * 0.55f * cos(ha), 0.45f)
         }
-        if (expression == "happy" && nextNote <= 0f) { nextNote = 7f + Random.nextFloat() * 9f; mark("note") }
+        if (mood == "happy" && nextNote <= 0f) { nextNote = 7f + Random.nextFloat() * 9f; mark("note") }
         for (q in springs) q.update(dt)
     }
     private var swirlK = 0f
@@ -379,12 +386,13 @@ class DrawnFox {
     // экранная проекция локальной точки
     private var sx = 0f; private var sy = 0f; private var sd = 0f
     private var rolled = false; private var rc = 1f; private var rs = 0f     // перекатился на бок или на спину
+    private val up0 get() = lift + gag.lift
     private fun proj(lx: Float, ly: Float, lz: Float) {
         var y = ly; var z = lz
         if (rolled) { val d = ly + 34f; y = -34f + d * rc - lz * rs; z = d * rs + lz * rc }
         val wx = lx * hc - z * hs
         val wz = lx * hs + z * hc
-        sx = 200f + wx - y * figTilt * 0.0175f; sy = 392f - lift + y * ct + wz * st; sd = wz * ct - y * st
+        sx = 200f + wx - y * figTilt * 0.0175f; sy = 392f - up0 + y * ct + wz * st; sd = wz * ct - y * st
     }
     private fun proj(p: P) = proj(p.x, p.y, p.z)
 
@@ -429,6 +437,13 @@ class DrawnFox {
         c.fillShapes(listOf(poly), x, y, r, hold, argb, argb and 0xFFFFFF)
 
     fun draw(c0: RigCanvas, alpha: Float = 1f) {
+        if (!gag.on) { paint(c0, alpha); return }
+        gag.paw = if (pet == "fox") palette.sock or (0xFF shl 24) else palette.cream or (0xFF shl 24); gag.line = palette.line or (0xFF shl 24)
+        gag.peek = if (cat) 40f else if (dog) 58f else 60f
+        gag.draw(c0, palette.furLight or (0xFF shl 24)) { paint(it, alpha) }
+    }
+
+    private fun paint(c0: RigCanvas, alpha: Float) {
         val h = turn * PI.toFloat() / 180f
         hc = cos(h); hs = sin(h)
         val pal = palette
@@ -470,8 +485,8 @@ class DrawnFox {
         // --- тень
         proj(0f, 0f, 0f)
         val shW = 92f + 30f * lieV + abs(hc) * 30f
-        val shK = (1f - lift / 260f).coerceIn(0.4f, 1f)
-        for (q in 0 until 7) c0.fillPolygon(ellipse(sx - 4f, sy + lift, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f * shadowV))
+        val shK = (1f - up0 / 260f).coerceIn(0.4f, 1f)
+        for (q in 0 until 7) c0.fillPolygon(ellipse(sx - 4f, sy + up0, shW * shK * (1.04f - q * 0.07f), 15f * shK * (1.04f - q * 0.09f), 28), withAlpha(0x2A1A10, alpha * 0.036f * shadowV * gag.shadow))
 
         val c: RigCanvas = if (cat) warp.also { w ->
             w.out = c0; w.cx = sx; w.cy = sy; w.q = jelly.value.coerceIn(-0.3f, 0.8f); w.sway = sway.value
@@ -740,6 +755,7 @@ class DrawnFox {
         val snoutVis = smooth((faceZ + 0.22f) / 0.24f)          // при развороте носик плавно уходит за голову
         val skullPolys = head.fur.subList(ears.size, head.fur.size).map { poly(it, 0f) }
 
+        popped.clear()
         head.paint = { cc ->
             // --- уши: розовое внутри, тёмный кончик растворяется в мехе
             for (e in ears) {
@@ -820,7 +836,12 @@ class DrawnFox {
                 val ew0 = 13.6f; val eh0 = 18f; val ey0 = -5f; val eyw = q * 26f
                 val n = onHead(eyw, ey0); val vis = smooth((n - 0.2f) / 0.3f)
                 if (vis <= 0.02f) continue
-                val wide = if (startleT in 0f..0.6f || expression == "surprised") 1.14f else 1f
+                if (gag.pop > 0.04f) {   // вылетели на пружинках: здесь остаются пустые глазницы
+                    onHead(eyw, ey0); popped += floatArrayOf(sx, sy, if (q * -hs >= 0f) 1f else -1f, vis)
+                    patch(eyw, ey0, ew0 * 0.95f, eh0 * 0.9f)?.let { cc.fillPolygon(it, withAlpha(0x3A1D16, vis)) }
+                    continue
+                }
+                val wide = if (startleT in 0f..0.6f || mood == "surprised") 1.14f else 1f
                 val open = eyeOpen.value.coerceIn(0f, 1f) * (1f - 2f * swirlK).coerceAtLeast(0f)
                 val sw = 2f * swirlK - 1f
                 val scr = if (q * -hs >= 0f) 1f else -1f        // с какой стороны экрана глаз
@@ -832,8 +853,8 @@ class DrawnFox {
                 }
                 val ink = withAlpha(if (cat) 0x23222C else 0x3A1D16, vis)
                 // бровки: светлые пятнышки, у сердитого и грустного — чёрточки
-                val brow = when (expression) { "annoyed" -> 1f; "sad" -> -1f; else -> 0f }
-                val browUp = if (expression == "surprised" || expression == "curious") 6f else 0f
+                val brow = when (mood) { "annoyed" -> 1f; "sad" -> -1f; else -> 0f }
+                val browUp = if (mood == "surprised" || mood == "curious") 6f else 0f
                 patch(q * 21f, -33f - browUp, 6.5f, 3.6f)?.let { cc.fillPolygon(it, withAlpha(pal.cream, 0.75f * vis)) }
                 if (brow != 0f) cc.strokePolyline(line(-28f, -2f, 9f, 1f, -q * brow * 4f), 2.8f, ink)
                 if (sw > 0.05f) {
@@ -864,7 +885,7 @@ class DrawnFox {
                         cc.strokePolyline(o, 3f, ink) }
                 } else {
                     // закрытые глаза: «‿» (спит, мурчит) или «^» (радуется)
-                    val joy = expression == "happy" || expression == "excited" || purr > 0.3f
+                    val joy = mood == "happy" || mood == "excited" || purr > 0.3f
                     cc.strokePolyline(line(if (joy) 1f else -1f, if (joy) -8f else 6f, ew), 2.7f, ink)
                 }
             }
@@ -948,7 +969,25 @@ class DrawnFox {
             c0.strokePolyline(o, 6.4f, withAlpha(0xFFFFFF, 0.85f * a)); c0.strokePolyline(o, 3f, withAlpha(0x5A6FB0, a))
         }
         if (dream > 0.03f) dreamCloud(c0, (hx - 62f).coerceIn(98f, 250f), (hy - 104f).coerceAtLeast(150f), hx - 20f, hy - 52f, smooth(dream))
+        for (e in popped) popEye(c, e)
         for (m in marks) drawMark(c0, m, hx, hy)
+    }
+
+    private val popped = ArrayList<FloatArray>()      // глазница x, y; сторона экрана; видимость
+    private fun popEye(c: RigCanvas, e: FloatArray) {
+        val k = gag.pop; val x0 = e[0]; val y0 = e[1]
+        val wob = sin(time * 13f + e[2]) * 5f * k
+        val x1 = x0 + (hc * 62f + e[2] * 27f) * k + wob * 0.5f; val y1 = y0 - 26f * k + wob
+        val dx = x1 - x0; val dy = y1 - y0; val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1f); val nx = -dy / len; val ny = dx / len
+        val n = 13; val o = FloatArray(n * 2)
+        for (i in 0 until n) { val u = i / (n - 1f); val s = if (i == 0 || i == n - 1) 0f else if (i % 2 == 0) 8f else -8f; o[i * 2] = x0 + dx * u + nx * s; o[i * 2 + 1] = y0 + dy * u + ny * s }
+        c.strokePolyline(o, 5.6f, 0xFF39404F.toInt()); c.strokePolyline(o, 2.8f, 0xFFC9D2E0.toInt())
+        val r = 17f + 7f * min(1f, k)
+        c.fillPolygon(ellipse(x1, y1, r + 2.6f, r * 1.12f + 2.6f, 32), withAlpha(0x3A1D16, 1f))
+        c.fillShapes(listOf(ellipse(x1, y1, r, r * 1.12f, 32)), x1 - 5f, y1 - 7f, r * 1.5f, 0.3f, 0xFFFFFFFF.toInt(), 0xFFE3E6F2.toInt())
+        val gx = x1 + pupilX.value * 4f; val gy = y1 + pupilY.value * 4f
+        c.fillPolygon(ellipse(gx, gy, r * 0.46f, r * 0.5f, 24), palette.iris or (0xFF shl 24)); c.fillPolygon(ellipse(gx, gy, r * 0.27f, r * 0.31f, 20), 0xFF170A06.toInt())
+        c.fillPolygon(ellipse(gx - r * 0.2f, gy - r * 0.22f, r * 0.14f, r * 0.16f, 12), 0xFFFFFFFF.toInt())
     }
 
     /** Облачко со сном: рыбка, косточка, клубок, сердечко или бабочка. */

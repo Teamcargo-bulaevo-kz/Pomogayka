@@ -46,7 +46,7 @@ def part_app():
     check('питомец на экране', pet() is not None, pet())
     for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
         check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
-    for t in ('Погладить', 'Полазить', 'Характер', 'Окрас', 'Каждые'):
+    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер', 'Окрас', 'Каждые'):
         check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
     shot('04_app_down')
 
@@ -85,6 +85,16 @@ def part_play():
     cmd('BALL'); time.sleep(1.5); shot('22_ball'); check('клубок появился', len(frames()) > 1, frames()); time.sleep(8); shot('23_ball')
     cmd('BALL_OFF'); time.sleep(1); w = p[2]-p[0]; check('клубок убран', not [f for f in frames() if abs((f[2]-f[0]) - w * .48) < 6], frames())
     pull(r, 'play')
+
+def part_gags():
+    show('input keyevent KEYCODE_HOME'); r = rec('gags', 75); time.sleep(1); seen = []
+    for i in range(5):
+        cmd('GAG'); time.sleep(1.2); n = re.findall(r'прикол: (\w+)', journal()); seen = n
+        for k in range(4): shot(f'50_{len(n)}_{n[-1] if n else "none"}_{k}'); time.sleep(1.1)
+        time.sleep(5)
+    check('показал все пять приколов', len(set(seen)) == 5, seen); check('питомец на месте', pet() is not None, pet()); pull(r, 'gags')
+    # взяли на руки посреди прикола — не застревает
+    cmd('GAG'); time.sleep(1.5); p = pet(); cx, cy = (p[0]+p[2])//2, (p[1]+p[3])//2; sh(f'input swipe {cx} {cy} {cx} {cy} 900'); time.sleep(2); a = pet(); time.sleep(12); check('после захвата живёт дальше', pet() is not None and pid() != '', f'{a} → {pet()}')
 
 def part_alone():
     show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []

@@ -417,14 +417,29 @@ fun climbMain(args: Array<String>) {
     }
     println("прогонов 400, закончились сами: $ends, самый долгий: ${longest.toInt()} с, прыжков: $leaps, на стенках: ${walls / 60} с, полосок использовано: ${used.size} из ${bars.size}")
     println("вне экрана: $out0 кадров, мимо полоски: $off кадров, макс. скорость: ${"%.1f".format(maxV)} ширины/с")
+    // приколы из любого места экрана: заканчиваются сами, возвращаются туда, где питомец помещается
+    for (gag in com.teamcargo.pomogayka.rig.Gags.ALL) {
+        var bad = 0; var far = 0f; var len = 0f
+        for (seed in 0 until 200) {
+            val r = kotlin.random.Random(seed)
+            val c = com.teamcargo.pomogayka.rig.Climber(stand[0] + r.nextFloat() * (stand[2] - stand[0]), stand[1] + r.nextFloat() * (stand[3] - stand[1]), size, bars, stand, scr, r, gag = gag)
+            var t = 0f
+            while (!c.done && t < 60f) { c.update(1f / 60f); t += 1f / 60f; far = maxOf(far, stand[0] - c.x, c.x - stand[2]) }
+            if (!c.done || c.air || c.x < stand[0] - 1f || c.x > stand[2] + 1f || c.y < stand[1] - 1f || c.y > stand[3] + 1f) bad++
+            len = maxOf(len, t)
+        }
+        println("прикол $gag: плохих $bad из 200, до ${"%.1f".format(len)} с, заходит за край на ${"%.2f".format(maxOf(0f, far) / size)} ширины")
+    }
     // ---- кадры
     if (seconds <= 0f) return
+    val gags = args.getOrNull(12)?.split(","); var gi = 0
+    fun nextGag() = gags?.let { it[gi++ % it.size] }
     val fox = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(args.getOrElse(9) { "fox" }, null) }
     val rnd = kotlin.random.Random(args.getOrElse(11) { "3" }.toInt())
-    var c = com.teamcargo.pomogayka.rig.Climber(w * 0.6f, h * 0.9f, size, bars, stand, scr, rnd)
+    var c = com.teamcargo.pomogayka.rig.Climber(w * 0.6f, h * 0.9f, size, bars, stand, scr, rnd, gag = nextGag())
     val u = size / 400f * com.teamcargo.pomogayka.rig.DrawnFox.SCALE
     for (i in 0..(seconds * fps).toInt()) {
-        if (c.done) c = com.teamcargo.pomogayka.rig.Climber(c.x, c.y, size, bars, stand, scr, rnd)
+        if (c.done) c = com.teamcargo.pomogayka.rig.Climber(c.x, c.y, size, bars, stand, scr, rnd, gag = nextGag())
         repeat(60 / fps) {
             c.update(1f / 60f); c.takeImpulse()?.let { if (it != "land") fox.impulse(it) }
             fox.heading = c.heading; fox.speed = c.speed / u; fox.crouch = c.crouch; fox.stretch = c.stretch

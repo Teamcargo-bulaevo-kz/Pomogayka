@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
 import com.teamcargo.pomogayka.rig.Climber
+import com.teamcargo.pomogayka.rig.Gags
 import com.teamcargo.pomogayka.rig.Bar
 import java.util.Calendar
 import kotlin.math.PI
@@ -318,6 +319,7 @@ class FoxBrain(
         view.pose = null; view.headingTo = Float.NaN; view.headTurn = 0f; view.bowing = false
         view.pace = 0f; view.hand = 0f; view.fly = null
         view.climbHeading = Float.NaN; view.airborne = false
+        view.stopGag()
     }
 
     /** Смотреть на точку экрана. */
@@ -696,6 +698,7 @@ class FoxBrain(
             Triple("lounge", if (view.cartoon) 0.25f + 0.35f * calm + (if (pet == "cat") 0.3f else 0f) else 0f, ::planLounge),
             Triple("fly", if (view.cartoon) (0.2f + 0.35f * character.playfulness) * energy else 0f, ::planButterfly),
             Triple("climb", if (view.cartoon) (0.15f + 0.9f * boredom + 0.35f * character.activity) * energy * (if (awareness.seesBars) 1.4f else 0.45f) * (if (pet == "cat") 1.4f else 1f) else 0f, ::planClimb),
+            Triple("gag", if (view.cartoon && !night) (0.2f + 0.45f * character.playfulness) * energy else 0f, ::planGag),
             Triple("mischief", if (now > mischiefAfter && now > avoidUntil) (0.15f + 0.35f * character.playfulness) * energy * (if (touched) 1.8f else 0.6f) else 0f, ::planMischief)
         ).filter { it.first != lastPlan }      // одно и то же дважды подряд не делает
             // после спокойного занятия тянет размяться, а не усесться ещё раз
@@ -765,9 +768,11 @@ class FoxBrain(
         .map { if (it.vertical) Bar(true, it.at - originSX, it.from - originSY, it.to - originSY) else Bar(false, it.at - originSY, it.from - originSX, it.to - originSX) }
 
     /** Скучно — лазает по каркасу экрана: по краям, а если разрешено видеть полоски — по кнопкам, карточкам и полям. */
-    private fun planClimb() {
+    private fun planClimb() = planClimb(null)
+
+    private fun planClimb(gag: String?) {
         awareness.refreshBars()
-        queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
+        if (gag == null) queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
         var c: Climber? = null
         var last = 0L; var askAt = 0L; var seen = 0
         val foot = petH - PetAvatarView.GROUND * petW
@@ -776,9 +781,8 @@ class FoxBrain(
             resetPose()
             seen = awareness.barsVersion
             val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
-            c = Climber(x + petW / 2f, y + foot, petW.toFloat(), screenBars(), floatArrayOf(petW / 2f, minY + foot, w - petW / 2f, maxY + foot), floatArrayOf(0f, 0f, w, h)) { px, py ->
-                SystemClock.uptimeMillis() < avoidUntil && hypot(px - petW / 2f - avoidX, py - foot - avoidY) < petW * 1.5f
-            }
+            c = Climber(x + petW / 2f, y + foot, petW.toFloat(), screenBars(), floatArrayOf(petW / 2f, minY + foot, w - petW / 2f, maxY + foot), floatArrayOf(0f, 0f, w, h), gag = gag,
+                blocked = { px, py -> SystemClock.uptimeMillis() < avoidUntil && hypot(px - petW / 2f - avoidX, py - foot - avoidY) < petW * 1.5f })
             last = SystemClock.uptimeMillis(); askAt = last
         }, onUpdate = { _ ->
             val q = c; val now = SystemClock.uptimeMillis()
@@ -806,6 +810,21 @@ class FoxBrain(
         queue += me
         queue += Step(300, onStart = { relax() })
         boredom = (boredom - 0.4f).coerceAtLeast(0f); energy = (energy - 0.02f).coerceAtLeast(0f)
+    }
+
+    /** Мультяшный прикол: глаза на пружинках, бег по воздуху, блин об край экрана, карандашный набросок, дырка в экране. */
+    private fun planGag() {
+        val g = Gags.next(); log("прикол: $g")
+        boredom = (boredom - 0.3f).coerceAtLeast(0f)
+        planClimb(g)
+        queue += pose("happy", 700) { view.lookAtUser() }
+    }
+
+    /** Кнопка «Прикол». */
+    fun gagFromButton() {
+        if (mode != Mode.AUTO || view.rigBusy || !view.cartoon) return
+        if (sleeping) { sleeping = false; view.showZ = false; view.breath = 1f }
+        interrupt(); lastPlan = "gag"; planGag()
     }
 
     /** Кнопка «Полазить». */
@@ -1557,6 +1576,7 @@ class FoxBrain(
             return
         }
         interrupt()
+        if (view.cartoon && Random.nextFloat() < 0.15f) { lastPlan = "gag"; planClimb("popeyes"); return }      // ткнули — глаза на пружинках
         when (Random.nextInt(8)) {
             0 -> { queue += bounce(); queue += wagBurst(1000) }
             1 -> { queue += wave(); queue += wagBurst(800) }

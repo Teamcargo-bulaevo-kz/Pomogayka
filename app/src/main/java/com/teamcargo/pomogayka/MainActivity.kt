@@ -73,6 +73,7 @@ class MainActivity : Activity() {
         play.addView(row(button("🤚\nПогладить") { command(FloatingAssistantService.PET) }, button("🧶\nДать клубок") { command(FloatingAssistantService.BALL) },
             button("🧺\nУбрать клубок") { command(FloatingAssistantService.BALL_OFF) }))
 
+        play.addView(button("🤪  Прикол") { command(FloatingAssistantService.GAG) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
         play.addView(button("🧗  Полазить по экрану") { command(FloatingAssistantService.CLIMB) }.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } })
 
         val lines = card(root, "Лазанье по полоскам")

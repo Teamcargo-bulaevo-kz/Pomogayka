@@ -119,6 +119,9 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
     /** Положение окна на экране — по нему риг считает инерцию ушей, головы и хвоста. */
     fun setWorld(x: Float, y: Float) { worldX = x; worldY = y }
 
+    /** Прервать мультяшный прикол. */
+    fun stopGag() { if (cartoon) drawn.stopGag() }
+
     /** Разовое движение рига: yawn, shake, startle, flick, blink, step. */
     fun rigImpulse(name: String) { if (cartoon) drawn.impulse(name) else rig.impulse(name) }
 

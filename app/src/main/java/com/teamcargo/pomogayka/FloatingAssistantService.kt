@@ -155,6 +155,7 @@ class FloatingAssistantService : Service() {
         const val PET = "com.teamcargo.pomogayka.PET"
         const val BALL = "com.teamcargo.pomogayka.BALL"
         const val CLIMB = "com.teamcargo.pomogayka.CLIMB"
+        const val GAG = "com.teamcargo.pomogayka.GAG"
         const val BALL_OFF = "com.teamcargo.pomogayka.BALL_OFF"
     }
 
@@ -165,6 +166,7 @@ class FloatingAssistantService : Service() {
             BALL -> brain?.giveBall()
             BALL_OFF -> brain?.takeBall()
             CLIMB -> brain?.climbFromButton()
+            GAG -> brain?.gagFromButton()
         }
         return START_STICKY
     }
