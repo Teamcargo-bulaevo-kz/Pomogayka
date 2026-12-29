@@ -28,6 +28,7 @@ def windows():
     for w in re.split(r'\n  Window #\d+ ', sh('dumpsys window windows')):
         h = w.split('\n')[0]; n = next((k for k in ('pomogayka-pet', 'pomogayka-basket') if k in h), 'other' if PKG in h and 'APPLICATION_OVERLAY' in w else None)
         m = re.search(r'\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', w)
+        if re.search(r' alpha=0(\.0)?[ \n}]', w): continue      # спрятанная корзинка — прозрачное окно
         if n and m and 'mHasSurface=true' in w: out.append((n, tuple(map(int, m.groups()))))
     return out
 def frames(): return [f for _, f in windows()]
