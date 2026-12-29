@@ -12,11 +12,11 @@ import kotlin.math.sqrt
 /** Мультяшные приколы: какие бывают и сколько секунд идут. */
 object Gags {
     /** То, что можно попросить у [Climber] (кнопка «Прикол»). */
-    val ALL = listOf("coyote", "splat", "sketch", "hole")
+    val ALL = listOf("coyote", "bonk", "sketch", "hole")
     /** Повадки: у каждого зверька свои. */
     val HABITS = mapOf("fox" to listOf("pounce", "sneak"), "cat" to listOf("knead", "dot"), "dog" to listOf("dig", "bark"))
-    val LEN = mapOf("pancake" to 1.9f, "splatL" to 3.3f, "splatR" to 3.3f, "sketch" to 4.4f, "hole" to 8.1f,
-        "knead" to 5.6f, "dig" to 5.4f, "bark" to 2.7f, "dot" to 9f, "dotnose" to 3.2f, "pop" to 0.35f)
+    val LEN = mapOf("oops" to 2.2f, "bonkL" to 3.2f, "bonkR" to 3.2f, "sketch" to 4.4f, "hole" to 8.1f,
+        "knead" to 5.6f, "dig" to 5.4f, "bark" to 2.7f, "dot" to 9f, "dotnose" to 3.2f)
 
     private val bag = ArrayList<String>(); private var whose = ""; private var last = ""
     /** Случайный прикол или повадка зверька; не повторяется, пока не покажет все. */
@@ -29,13 +29,13 @@ object Gags {
 
 /**
  * Рисованный прикол поверх обычного питомца: ведёт своё время, подсказывает ригу позу и мимику
- * и меняет картинку целиком — сплющивает, превращает в карандашный набросок, прячет в дырку.
+ * и меняет картинку — превращает в карандашный набросок, прячет в дырку. Самого зверька не мнёт.
  */
 internal class Gag {
     var name = ""; private set
     var t = 0f; private set
     val on get() = name != ""
-    val busy get() = on && name != "pop"
+    val busy get() = on
 
     // ---- подсказки ригу ----
     var heading = Float.NaN; private set
@@ -57,17 +57,15 @@ internal class Gag {
     /** Движение, которое ригу надо начать сейчас. */
     var fire: String? = null
 
-    private val tall = Spring(1f, 700f, 0.5f)      // высота: 1 — обычная, 0.27 — блин
-    private var kx = 1f; private var px = 200f
+    var crouch = 0f; private set
 
     fun start(n: String) {
         name = n; t = 0f; dir = if (kotlin.random.Random.nextBoolean()) 1f else -1f
-        tall.value = 1f; tall.velocity = 0f; tall.target = 1f; kx = 1f; px = 200f
         reset()
     }
     /** Отвлекли посреди прикола — сразу собирается обратно. */
-    fun stop() { if (busy) { start("pop"); fire = null } }
-    private fun reset() { heading = Float.NaN; face = null; yaw = 0f; pitch = 0f; ear = 0f; mouth = 0f; lift = 0f; shadow = 1f; stars = 0f; swirl = false; sit = Float.NaN; bow = 0f; pace = 0f; purr = 0f }
+    fun stop() { if (busy) { name = ""; reset(); fire = null } }
+    private fun reset() { heading = Float.NaN; face = null; yaw = 0f; pitch = 0f; ear = 0f; mouth = 0f; lift = 0f; shadow = 1f; stars = 0f; swirl = false; sit = Float.NaN; bow = 0f; pace = 0f; purr = 0f; crouch = 0f }
 
     private fun s(v: Float): Float { val k = v.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
     private fun s(a: Float, b: Float) = s((t - a) / (b - a))
@@ -92,7 +90,7 @@ internal class Gag {
             }
             "bark" -> {
                 heading = 90f - dir * 44f; sit = 0f; face = if (t < 2f) "excited" else "happy"
-                for (b in floatArrayOf(0.35f, 0.85f, 1.6f)) { if (at(b)) fire = "woof"; val k = s(b - 0.06f, b + 0.03f) * (1f - s(b + 0.13f, b + 0.3f)); mouth += 1.35f * k; pitch -= 15f * k; lift += 15f * k; ear += 14f * k }
+                for (b in floatArrayOf(0.35f, 0.85f, 1.6f)) { if (at(b)) fire = "woof"; val k = s(b - 0.06f, b + 0.03f) * (1f - s(b + 0.13f, b + 0.3f)); mouth += 1.35f * k; pitch -= 15f * k; lift += 4f * k; ear += 14f * k }
             }
             "dot" -> { face = "excited" }      // бегает за светлым пятнышком: бег ведёт Climber
             "dotnose" -> {   // поймал! …а где же оно?
@@ -100,22 +98,17 @@ internal class Gag {
                 yaw = 30f * sin(s(0.7f, 2.3f) * 2f * PI.toFloat()); pitch = 12f * s(0.1f, 0.4f) * (1f - s(2.4f, 2.6f))
                 if (at(0.75f)) fire = "quest"; if (at(2.55f)) fire = "bat"
             }
-            "pancake" -> {
-                heading = 90f; sit = 1f; swirl = t < 0.95f; stars = 1f - s(1.5f, 1.9f); face = if (t < 1.3f) "surprised" else "happy"
-                flat(dt, 0f, 0.95f)
-                if (at(1.35f)) fire = "shake"
+            "oops" -> {   // приземлился на лапы, присел, опешил — и отряхнулся
+                heading = 90f - dir * 40f; sit = 0f; crouch = 1f - s(0.35f, 0.8f); face = if (t < 1f) "surprised" else "happy"; ear = 14f * (1f - s(0.7f, 1.1f))
+                yaw = 26f * sin(s(0.35f, 1.05f) * 2f * PI.toFloat())
+                if (at(1.15f)) fire = "shake"
             }
-            "splatL", "splatR" -> {   // влетел в край экрана, прилип, сполз и шлёпнулся блином
-                val d = if (name == "splatR") 1f else -1f
-                heading = 90f; sit = 1f; swirl = t < 2.35f; stars = s(0.1f, 0.3f) * (1f - s(2.9f, 3.3f)); face = if (t < 2.6f) "surprised" else "happy"
-                if (t < 1.25f) {
-                    tall.target = 1.16f; tall.stiffness = 500f; tall.damping = 0.35f; tall.update(dt)
-                    kx = lerp(1f, 0.42f, s(0f, 0.07f)) + 0.05f * sin(t * 26f) * exp(-t * 4f); px = 200f + d * 100f; shadow = 0f
-                } else {
-                    flat(dt, 1.25f, 2.35f)
-                    val k = s(1.25f, 1.45f); kx = lerp(0.42f, wide(), k); px = lerp(200f + d * 100f, 200f, k); shadow = k
-                }
-                if (at(2.7f)) fire = "shake"
+            "bonkL", "bonkR" -> {   // затормозил, но всё-таки ткнулся носом в край экрана; сел и трясёт головой
+                val d = if (name == "bonkR") 1f else -1f; val hit = s(0f, 0.06f) * (1f - s(0.1f, 0.45f))
+                heading = if (t < 1.9f) (if (d > 0f) 0f else 180f) else 90f - d * 24f; sit = if (t < 0.4f) 0f else 1f; crouch = 0.45f * (1f - s(0.3f, 0.5f))
+                pitch = -24f * hit + 8f * s(0.5f, 0.8f) * (1f - s(1.5f, 1.8f)); ear = 26f * (1f - s(1.6f, 2f)); face = if (t < 0.7f) "surprised" else if (t < 1.9f) "sad" else "happy"
+                swirl = t in 0.45f..1.6f; stars = s(0.1f, 0.3f) * (1f - s(1.7f, 2.1f)); yaw = 9f * sin(t * 8f) * s(0.5f, 0.8f) * (1f - s(1.4f, 1.7f))
+                if (at(1.75f)) fire = "shake"
             }
             "sketch" -> {
                 heading = 90f; sit = 1f; face = if (t < 1.3f || t in 2.9f..3.7f) "curious" else "happy"
@@ -127,21 +120,9 @@ internal class Gag {
                 face = if (t < 6.1f) "curious" else "happy"
                 shadow = if (t < 2.2f) 1f else s(7.0f, 7.3f)
                 yaw = if (t < 2f) 14f * sin(t * 5f) else -36f * s(4.75f, 4.95f) * (1f - s(5.35f, 5.6f)) + 36f * s(5.4f, 5.65f) * (1f - s(6.05f, 6.25f))
-                tall.stiffness = 300f; tall.damping = 0.3f; tall.target = 1f
-                if (at(7.3f)) { tall.velocity = -5f; fire = "note" }
-                tall.update(dt); kx = 1f / sqrt(tall.value.coerceIn(0.5f, 1.5f))
+                if (at(7.3f)) fire = "note"
             }
-            "pop" -> { kx = lerp(0.75f, 1f, s(0f, 0.3f)); tall.value = kx }
         }
-    }
-
-    private fun wide() = if (tall.value < 1f) 1f + (1f - tall.value) * 0.42f else 1f - (tall.value - 1f) * 0.4f
-    /** Блин с [a] до [b], потом с пружиной распрямляется. */
-    private fun flat(dt: Float, a: Float, b: Float) {
-        if (t < b) { tall.stiffness = 900f; tall.damping = 0.55f; tall.target = 0.27f + (if (t > a + 0.4f) 0.015f * sin(t * 30f) else 0f) }
-        else { tall.stiffness = 330f; tall.damping = 0.2f; tall.target = 1f }
-        tall.update(dt); tall.value = tall.value.coerceAtLeast(0.2f)
-        kx = wide()
     }
 
     // ------------------------------------------------------------------ рисование
@@ -164,7 +145,7 @@ internal class Gag {
             "bark" -> paint(c)
             "dot" -> { paint(c); val a = headDir; spot(c, 200f + a * (128f + 14f * sin(t * 9f)), 388f, s(0f, 0.2f)) }
             "dotnose" -> { paint(c); spot(c, noseX, noseY, 1f - s(2.4f, 2.5f)) }
-            else -> { stage.set(c, px, 392f, kx, tall.value, 0f, 0f); paint(stage) }
+            else -> paint(c)
         }
     }
 
@@ -265,7 +246,7 @@ internal class Gag {
         }
     }
     private fun s(a: Float, b: Float, v: Float) = s((v - a) / (b - a))
-    private fun place(c: RigCanvas, sc: Float, ty: Float) = stage.set(c, 200f, 392f, sc * kx, sc * tall.value, 0f, ty)
+    private fun place(c: RigCanvas, sc: Float, ty: Float) = stage.set(c, 200f, 392f, sc, sc, 0f, ty)
 
     /** Цвета лапок на краю дырки: лапа и контур. */
     var peek = 62f      // насколько высовывается: голова у котика ниже

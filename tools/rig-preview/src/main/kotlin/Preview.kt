@@ -262,6 +262,8 @@ fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): Strin
 fun main(args: Array<String>) {
     if (args.getOrNull(6) == "drawn") { drawnMain(args); return }
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
+    if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
+    if (args.getOrNull(6) == "trio") { trioMain(args); return }
     if (args.getOrNull(6) == "climb") { climbMain(args); return }
     val layersDir = File(args[0]); val out = File(args[1]); out.mkdirs()
     val seconds = args.getOrElse(2) { "31" }.toFloat()
@@ -471,4 +473,72 @@ fun climbMain(args: Array<String>) {
         fox.draw(J2DCanvas(g, emptyList())); g.dispose()
         ImageIO.write(img, "png", File(out, "f_%04d.png".format(i)))
     }
+}
+
+/** Лист поз и походок. rig-preview - ФАЙЛ.png - - масштаб - anatomy - - ПИТОМЕЦ */
+fun anatomyMain(args: Array<String>) {
+    val k = args[4].toDouble(); val pet = args[9]; val sz = (400 * k).toInt()
+    class Shot(val name: String, val head: Float, val time: Float, val set: (com.teamcargo.pomogayka.rig.DrawnFox) -> Unit)
+    val rows = ArrayList<List<Shot>>()
+    for ((n, v) in listOf("шаг" to 170f, "рысь" to 300f, "бег" to 500f)) rows += (0 until 10).map { i -> Shot(n, 0f, 2f + i * (if (v > 400) 0.042f else if (v > 200) 0.05f else 0.075f)) { it.sit = 0f; it.speed = v } }
+    rows += listOf(0f, 45f, 90f, 135f, 215f, 270f).map { h -> Shot("стоит", h, 2f) { it.sit = 0f } } + listOf(45f, 90f, 215f, 270f).map { h -> Shot("идёт", h, 2.2f) { it.sit = 0f; it.speed = 170f } }
+    rows += listOf(0f, 40f, 90f, 140f, 215f, 270f).map { h -> Shot("сидит", h, 2f) { } } + listOf(0f, 60f, 90f, 235f).map { h -> Shot("лежит", h, 2f) { it.sit = 0f; it.lie = 1f } }
+    rows += listOf("curl" to 60f, "loaf" to 60f, "side" to 0f, "back" to 60f).map { (p, h) -> Shot(p, h, 6f) { it.sit = 0f; it.lie = 1f; it.sleep = 1f; it.napPose = p } } +
+        listOf(Shot("потянулся", 15f, 2f) { it.sit = 0f; it.bow = 1f }, Shot("крадётся", 0f, 2f) { it.sit = 0f; it.crouch = 0.9f; it.speed = 110f }, Shot("прыжок", 0f, 1f) { it.sit = 0f; it.stretch = 0.7f; it.lift = 40f }, Shot("на руках", 90f, 2f) { it.sit = 0f; it.hang = 1f; it.lift = 50f },
+            Shot("машет", 90f, 1.9f) { if (it.expression != "happy") { it.impulse("wave"); it.expression = "happy" } }, Shot("умывается", 50f, 1.4f) { if (it.expression != "content") { it.impulse("groom"); it.expression = "content" } })
+    val one = { n: String, i: Int, t0: Float, dt: Float, h: Float, imp: String, set: (com.teamcargo.pomogayka.rig.DrawnFox) -> Unit -> val at = t0 + i * dt
+        Shot(n, h, at) { f -> if (f.wagHz != 0.71f) { f.wagHz = 0.71f; f.heading = h; if (imp != "") f.impulse(imp) }; set(f) } }
+    rows += (0 until 10).map { one(if (pet == "cat") "умывается" else "чешется", it, 0.3f, 0.13f, 40f, if (pet == "cat") "groom" else "scratch") { } }
+    // лёг, встал: время считает сам риг
+    val clock = java.util.WeakHashMap<Any, Float>()
+    rows += (0 until 10).map { i -> val n = i * 0.3f; Shot("лёг и встал", 25f, 0.8f + n) { f -> val c = (clock[f] ?: 0f) + 1f / 120f; clock[f] = c; f.sit = 0f; f.lie = if (c in 0.8f..2.1f) 1f else 0f } }
+    rows += (0 until 10).map { i -> Shot("прыжок", 0f, 0.6f + i * 0.075f) { f -> val c = (clock[f] ?: 0f) + 1f / 120f; clock[f] = c; f.sit = 0f; val u = (c - 0.75f) / 0.45f; f.crouch = if (c > 0.45f && u < 0f) 0.95f else if (u in 1f..1.35f) 1f else 0f; f.stretch = if (u in 0f..1f) 0.8f else 0f; f.lift = if (u in 0f..1f) 75f * 4f * u * (1f - u) else 0f } }
+    rows += (0 until 10).map { i -> Shot("разворот сидя", 90f, 0.3f + i * 0.13f) { f -> val c = (clock[f] ?: 0f) + 1f / 120f; clock[f] = c; f.heading = if (c > 0.3f) 270f else 90f } }
+    rows += (0 until 10).map { i -> Shot("на руках", 62f, 0.9f + i * 0.13f) { f -> val c = (clock[f] ?: 0f) + 1f / 120f; clock[f] = c; f.hang = 1f; f.lift = 50f; f.headTilt = 18f * sin(c * 5f) } }
+    val img = BufferedImage(sz * 10, (sz + 18) * rows.size, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics()
+    g.color = Color(238, 243, 250); g.fillRect(0, 0, img.width, img.height); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.font = Font("DejaVu Sans", Font.PLAIN, 12)
+    for ((r, row) in rows.withIndex()) for ((i, s) in row.withIndex()) {
+        val f = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(pet, null); heading = s.head }
+        var t = 0f; while (t < s.time) { s.set(f); f.update(1f / 120f); t += 1f / 120f }
+        val b = g.create() as java.awt.Graphics2D; b.clipRect(i * sz, r * (sz + 18), sz, sz + 18); b.color = Color(90, 84, 78); b.drawString(s.name + " " + s.head.toInt(), i * sz + 4, r * (sz + 18) + sz + 13)
+        b.translate(i * sz, r * (sz + 18)); b.scale(k, k); b.translate(200.0, 384.0); b.scale(1.2, 1.2); b.translate(-200.0, -392.0); f.draw(J2DCanvas(b, emptyList())); b.dispose()
+    }
+    g.dispose(); ImageIO.write(img, "png", File(args[1]))
+}
+
+/** Фильм: три зверька рядом делают одно и то же, каждый по-своему. rig-preview - ПАПКА - КАДРОВ_В_СЕКУНДУ - - trio */
+fun trioMain(args: Array<String>) {
+    val out = File(args[1]).apply { mkdirs() }; val fps = args[3].toInt(); val pets = listOf("fox" to "лиса", "cat" to "кошка", "dog" to "собака")
+    class Part(val sec: Float, val name: String, val set: (com.teamcargo.pomogayka.rig.DrawnFox, Float, (Float) -> Boolean) -> Unit)
+    val parts = listOf(
+        Part(3.6f, "идут шагом") { f, _, _ -> f.sit = 0f; f.heading = 0f; f.speed = 115f; f.wag = 0.5f; f.wagHz = 1.6f },
+        Part(3.2f, "прибавили") { f, _, _ -> f.sit = 0f; f.heading = 0f; f.speed = 270f; f.wag = 0.3f },
+        Part(3.2f, "бегут") { f, _, _ -> f.sit = 0f; f.heading = 0f; f.speed = 520f; f.expression = "excited" },
+        Part(2.6f, "прыгают") { f, t, _ -> f.sit = 0f; f.heading = 0f; val c = t % 1.3f; val u = (c - 0.45f) / 0.45f; f.crouch = if (c < 0.45f) 0.95f * (c / 0.25f).coerceAtMost(1f) else if (u in 1f..1.35f) 1f else 0f; f.stretch = if (u in 0f..1f) 0.75f else 0f; f.lift = if (u in 0f..1f) 80f * 4f * u * (1f - u) else 0f },
+        Part(3.2f, "разворачиваются") { f, t, _ -> f.sit = if (t > 2.6f) 1f else 0f; f.heading = if (t < 1.2f) 180f else if (t < 2.4f) 300f else 50f },
+        Part(3.6f, "кошка умывается, остальные чешутся") { f, _, at -> f.heading = 40f; if (at(0.2f)) f.impulse(if (f.pet == "cat") "groom" else "scratch") },
+        Part(2.4f, "прислушались") { f, _, at -> f.heading = 70f; f.expression = "curious"; if (at(0.2f)) f.impulse("listenR") },
+        Part(2.6f, "потягиваются") { f, t, _ -> f.sit = 0f; f.heading = 20f; f.bow = if (t < 1.9f) 1f else 0f; f.expression = "content" },
+        Part(2.4f, "крадутся") { f, _, _ -> f.sit = 0f; f.heading = 0f; f.crouch = 0.9f; f.speed = 85f; f.expression = "curious" },
+        Part(2.6f, "ложатся") { f, _, _ -> f.sit = 0f; f.lie = 1f; f.heading = 30f },
+        Part(4.4f, "спят") { f, _, _ -> f.sit = 0f; f.lie = 1f; f.sleep = 1f; f.napPose = when (f.pet) { "fox" -> "curl"; "cat" -> "loaf"; else -> "side" } },
+        Part(2.2f, "встают") { f, _, _ -> f.sit = 0f; f.heading = 30f },
+        Part(3f, "на руках") { f, t, _ -> f.sit = 0f; f.heading = 62f; f.hang = 1f; f.lift = 55f * (t * 3f).coerceAtMost(1f); f.headTilt = 16f * sin(t * 4f); f.expression = "surprised" })
+    val W = 1260; val H = 460; val rigs = pets.map { p -> com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(p.first, null) } }; val road = FloatArray(3)
+    var n = 0; val names = HashMap<Int, Double>(); val prev = arrayOfNulls<BufferedImage>(1)
+    for (part in parts) { var t = 0f; val frames = (part.sec * fps).toInt()
+        for (i in 0 until frames) {
+            val t1 = (i + 1f) / fps; val was = t; val at = { x: Float -> x >= was && x < t1 }
+            for ((k, f) in rigs.withIndex()) { f.speed = 0f; f.sit = 1f; f.lie = 0f; f.sleep = 0f; f.crouch = 0f; f.stretch = 0f; f.lift = 0f; f.bow = 0f; f.hang = 0f; f.headTilt = 0f; f.wag = 0.3f; f.wagHz = 0.8f; f.expression = "neutral"
+                part.set(f, was, at); f.update(1f / fps); road[k] += f.speed / fps }
+            t = t1
+            val img = BufferedImage(W, H, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color(238, 243, 250); g.fillRect(0, 0, W, H)
+            g.color = Color(214, 224, 236); g.fillRect(0, 384, W, H - 384)
+            for ((k, f) in rigs.withIndex()) { val b = g.create() as java.awt.Graphics2D; b.clipRect(k * 420, 0, 420, H)
+                b.color = Color(150, 168, 190); for (q in -6..6) { val x = 210.0 + ((q * 70f - road[k] % 70f) * 1.2f); b.fillRect((k * 420 + x).toInt(), 392, 5, 12) }
+                b.font = Font("DejaVu Sans", Font.BOLD, 18); b.color = Color(90, 84, 78); b.drawString(pets[k].second, k * 420 + 180, 436)
+                b.translate(k * 420.0 + 210, 390.0); b.scale(1.2, 1.2); b.translate(-200.0, -392.0); f.draw(J2DCanvas(b, emptyList())); b.dispose() }
+            g.color = Color(60, 56, 52); g.font = Font("DejaVu Sans", Font.BOLD, 24); g.drawString(part.name, 24, 38); g.dispose()
+            ImageIO.write(img, "png", File(out, "%04d.png".format(n++)))
+        } }
 }

@@ -148,14 +148,14 @@ class Climber(
                 queue += Move("dash", x1, y, v = size * 1.7f)
                 offLedge(room, up, x1, y, null)
             }
-            "splat" -> {   // с разбега в край экрана
+            "bonk" -> {   // разбежался, не успел затормозить и ткнулся носом в край экрана
                 val d = -room; val wall = if (d > 0) screen[2] - size * 0.3f else screen[0] + size * 0.3f
                 val from = clampX(wall - d * size * 1.7f)
                 if (abs(from - x) > size * 0.2f && (wall - x) * d < size * 1.4f) queue += go(from, y)
                 queue += Move("aim", wall, y - size * 0.3f, sec = 0.5f)
-                queue += Move("dash", wall, y, v = size * 2.7f)
-                queue += act(if (d > 0) "splatR" else "splatL")
-                queue += go(clampX(wall - d * size * 0.6f), clampY(y + size * 0.3f))
+                queue += Move("dash", wall - d * size * 0.35f, y, v = size * 2.5f); queue += Move("skid", wall, y, v = size * 1.7f)
+                queue += act(if (d > 0) "bonkR" else "bonkL")
+                queue += go(clampX(wall - d * size * 0.6f), y)
             }
             "pounce" -> {   // лисёнок мышкует: прислушался, подобрался, высоко подпрыгнул и нырнул носом вниз
                 val x1 = clampX(x + room * size * 1.05f)
@@ -184,7 +184,7 @@ class Climber(
         queue += Move("airrun", to, up, v = size * 1.5f)
         queue += Move("hover", sec = 1.75f)
         queue += Move("drop", to, down, bar = b)
-        if (down - up > size * 0.45f) queue += act("pancake")
+        if (down - up > size * 0.45f) queue += act("oops")
     }
 
     /** Полка кончается, а рядом пусто — есть где пробежать по воздуху. */
@@ -408,6 +408,7 @@ class Climber(
             "slide" -> { face = "surprised"; impulse = "startle" }
             "slip" -> { face = "surprised"; bar?.let { val me = it; bar = me }; fall(); }
             "dash" -> { pose = "walk"; face = "excited"; if (abs(m.x - x) > 1f) heading = if (m.x > x) 0f else 180f }
+            "skid" -> { pose = "walk"; face = "surprised" }
             "airrun" -> { pose = "walk"; face = "excited"; air = true; bar = null; wantAt = Float.NaN }
             "hover" -> { pose = "walk"; face = "excited"; air = true }
             "drop" -> { face = "surprised"; air = true; heading = 90f }
@@ -463,6 +464,9 @@ class Climber(
         }
         "slip", "cue" -> true
         "wiggle" -> { crouch = 0.95f * smooth(t / 0.2f); roll = 2.2f * sin(t * 24f) * smooth((t - 0.2f) / 0.1f); val o = t >= m.sec; if (o) roll = 0f; o }      // виляет попой перед прыжком
+        "skid" -> {   // тормозит: присел и едет по инерции
+            val u = min(1f, t * m.v / (2f * max(1f, abs(m.x - x0)))); x = x0 + (m.x - x0) * (1f - (1f - u) * (1f - u)); crouch = 0.75f * smooth(t / 0.1f); speed = 0f; u >= 1f
+        }
         "creep" -> { crouch = 0.9f; val s = min(abs(m.x - x), m.v * dt); x += sign(m.x - x) * s; speed = m.v; abs(m.x - x) < 0.5f }
         "freeze" -> { crouch = 0.9f; t >= m.sec }
         "dive" -> {
@@ -496,7 +500,6 @@ class Climber(
             u >= 1f
         }
         "act" -> {
-            if (m.name.startsWith("splat")) y = y0 + (clampY(y0 + size * 0.3f) - y0) * smooth((t - 0.45f) / 0.8f)      // сползает по краю
             t >= m.sec
         }
         else -> t >= m.sec

@@ -542,7 +542,7 @@ class Fox {
         carried = true; goalSpeed = 0f; vx = 0f; vy = 0f
         grabDX = sx - fx; grabDY = sy - fy
         cvx = 0f; cvy = 0f; shakeE = 0f; shakeHard = 0f; gentle = 0f; swing = 0f; swingV = 0f
-        rig.expression = "surprised"; rig.impulse("startle"); rig.stretch = 0.55f; carryAt = System.currentTimeMillis()
+        rig.expression = "surprised"; rig.impulse("startle"); carryAt = System.currentTimeMillis()
         if (!fromNest) armed = true
     }
 
@@ -578,6 +578,7 @@ class Fox {
         if (moved > 0.5f) lastMouseMove = now
         lastMouse = mouse
         actionLock -= dt
+        rig.hang = if (carried) 1f else 0f      // висит за шкирку, только пока его держат
         if (away) return
         ball?.update(dt); box.update(dt, win)
         nest?.let { n -> updateNest(n, dt); if (away) return

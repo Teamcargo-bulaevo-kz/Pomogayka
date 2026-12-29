@@ -295,7 +295,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         val resting = now - lastMoveAt > 420 && lift < 0.01f && !carried
         val toUser = lookView?.get(0)?.isNaN() == true
         if (driven) f.heading = climbHeading
-        else if (!moving) f.heading = if (carried || toUser) 90f else if (!headingTo.isNaN()) headingTo else 90f - facing * 30f   // сидит вполоборота
+        else if (!moving) f.heading = if (carried) 62f else if (toUser) 90f else if (!headingTo.isNaN()) headingTo else 90f - facing * 30f   // сидит вполоборота
         val bow = !moving && !carried && (bowing || frame == "stretch")
         f.sleep = if (asleep) 1f else 0f
         f.lie = if (asleep || (pose == "lie" && !moving && !carried && lift < 0.01f)) 1f else 0f
@@ -306,10 +306,10 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         f.eyesOverride = when (eyes) { 1 -> 0.5f; 2 -> 1f; else -> -1f }
         f.headTilt = tilt * 0.7f
         f.wag = (curWagAmp / 18f).coerceIn(0f, 1.2f); f.wagHz = 1000f / wagMs.coerceAtLeast(120L)
-        f.crouch = crouch; f.stretch = stretch; f.pawHold = pawHold; f.purr = purr
+        f.crouch = crouch; f.stretch = stretch; f.pawHold = pawHold; f.purr = purr; f.hang = if (carried) 1f else 0f
         f.lift = lift * w / unit
         mRig.reset()
-        mRig.postTranslate(-200f, -392f); mRig.postScale(unit * sx, unit * sy); mRig.postTranslate(w / 2f, ground)
+        mRig.postTranslate(-200f, -392f); mRig.postScale(unit, unit); mRig.postTranslate(w / 2f, ground)      // зверёк не мнётся: двигаются только суставы
         if (roll != 0f) mRig.postRotate(roll, w / 2f, ground - w * BODY)
         mRig.postTranslate(shiftX, shiftY)
         val lv = lookView

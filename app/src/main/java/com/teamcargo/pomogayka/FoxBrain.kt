@@ -969,7 +969,7 @@ class FoxBrain(
         boredom = (boredom - 0.4f).coerceAtLeast(0f); energy = (energy - 0.02f).coerceAtLeast(0f)
     }
 
-    /** Повадка зверька или мультяшный прикол: бег по воздуху, блин об край экрана, карандашный набросок, дырка в экране. */
+    /** Повадка зверька или мультяшный прикол: бег по воздуху, ткнулся носом в край экрана, карандашный набросок, дырка в экране. */
     private fun planGag() {
         val g = Gags.next(pet); log("прикол: $g")
         boredom = (boredom - 0.3f).coerceAtLeast(0f)
@@ -1646,7 +1646,7 @@ class FoxBrain(
         if (view.rigged) {
             // за шкирку: тело вытянулось и поджало лапки, уши и хвост болтаются по инерции
             if (!view.isRigFrame) view.setFrame("idle", 160)
-            view.expression = "surprised"; view.stretch = 0.55f; view.crouch = 0f
+            view.expression = "surprised"; view.stretch = if (view.cartoon) 0f else 0.55f; view.crouch = 0f
         } else view.setFrame("jump", 200)
         view.smoothing = 30f
         view.lift = 0.08f
