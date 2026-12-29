@@ -911,6 +911,7 @@ class FoxBrain(
     private fun watchBall(now: Long) {
         val b = ball ?: return
         if (mode != Mode.AUTO || sleeping || scene != null) return
+        if (queue.any { it === sceneStep }) { ballTouchSeen = b.lastTouch; return }      // сценка вот-вот начнётся: новый клубок её не сбивает
         if (b.moving) lookScreen(b.cx, b.cy)
         if (b.lastTouch != ballTouchSeen && !b.held) {
             ballTouchSeen = b.lastTouch

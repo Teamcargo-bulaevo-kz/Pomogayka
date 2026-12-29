@@ -195,7 +195,12 @@ def part_extras():
     # таймер дозвонил, пока питомец на экране
     sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); time.sleep(3); check('таймер: принёс записку', 'сценка: note' in journal()); time.sleep(4.5); shot('84_note')
     # ...и пока он в корзинке
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); tap_text('Начать урок', 9); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); 
+    for _ in range(5):      # питомец с запиской может стоять прямо на кнопке
+        tap_text('Начать урок', 3); time.sleep(1)
+        if 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'): break
+        sh('input swipe 900 1000 900 1500 1200'); time.sleep(3)
+    check('таймер запущен снова', 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20')); cmd('BASKET'); time.sleep(24); check('убран', pet() is None); check('друг тоже ушёл', not frames(), frames())
     sh('date @$(($(date +%s) + 1530))'); time.sleep(8); n = sh('dumpsys notification --noredact | grep -i "android.title" | head'); check('таймер в корзинке: уведомление', 'Время вышло' in n, n); check('корзинка не разбужена', pet() is None)
 
 def part_scenes():
@@ -217,8 +222,10 @@ def part_scenes():
     scene('dumpsys battery set ac 1; dumpsys battery set status 2', 'charge', 6, 2); time.sleep(9)
     scene('dumpsys battery set ac 0; dumpsys battery set status 3; dumpsys battery set level 12', 'battery', 9, 2); time.sleep(14); pull(r, 'scenes')
     # потрясли — обиделся; погладили — простил
-    for _ in range(6): poke(); time.sleep(.15)
-    time.sleep(5); shot('91_sulk'); check('обиделся', 'сценка: sulk' in journal()); time.sleep(3)
+    for _ in range(5):      # на ходу попасть трудно: тыкаем пачками по пять, пока не обидится
+        p = pet(); x, y = press(p, None); sh(f'for i in 1 2 3 4 5 6; do input tap {x} {y}; sleep 0.32; done'); time.sleep(5)
+        if 'сценка: sulk' in journal(): break
+    shot('91_sulk'); check('обиделся', 'сценка: sulk' in journal()); time.sleep(3)
     pids = sh(f'dumpsys media.audio_flinger | grep -c {pid()}'); say('  звук: дорожек', pids); check('питомец и друг живы', pet() is not None and 'pomogayka-friend' in sh('dumpsys window windows'))
     say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); sh('dumpsys battery reset')
 
