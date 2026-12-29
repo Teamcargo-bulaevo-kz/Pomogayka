@@ -12,7 +12,7 @@ def shot(n): open(f'try/{n}.png', 'wb').write(subprocess.run(['adb', 'exec-out',
 def check(name, ok, extra=''):
     say('OK ' if ok else 'ПЛОХО', name, extra)
     if not ok: bad.append(name)
-def tap_text(t, scrolls=4):
+def tap_text(t, scrolls=7):
     for _ in range(scrolls + 1):
         sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
         try:
@@ -20,7 +20,7 @@ def tap_text(t, scrolls=4):
                 if t in n.get('text', '') and n.get('clickable') == 'true':
                     a = list(map(int, re.findall(r'\d+', n.get('bounds')))); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}'); return True
         except Exception as e: say('dump:', e)
-        sh('input swipe 900 1700 900 900 300'); time.sleep(1)
+        sh('input swipe 900 1700 900 900 1200'); time.sleep(1)      # медленно: быстрый бросок пролетает мимо кнопок
     return False
 def windows():
     """Видимые окна-накладки приложения: {имя: рамка}. Питомец, корзинка, остальное — клубок."""
@@ -49,7 +49,7 @@ def part_app():
     check('питомец на экране', pet() is not None, pet())
     for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
         check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
-    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер', 'Окрас'):
+    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер:', 'Окрас:'):
         check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
     shot('04_app_down')
 
@@ -145,7 +145,9 @@ def part_owner():
         shot('70_' + what); say('  место:', pet()); return ok
     r = rec('owner', 100)
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(9); n = [0]
-    def swipe(): n[0] += 1; sh('input swipe 540 1500 540 900 250' if n[0] % 4 < 2 else 'input swipe 540 900 540 1500 250')
+    def swipe():
+        # листаем мимо питомца: попадёшь по нему — это уже «отодвинули», и он в уголок не пойдёт
+        n[0] += 1; p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'input swipe {x} 1500 {x} 900 250' if n[0] % 4 < 2 else f'input swipe {x} 900 {x} 1500 250')
     busy('scroll', swipe, 'листают — садится в уголок и следит'); p = pet(); check('сидит у нижнего угла', bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020), p)
     time.sleep(14); sh('am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact'); time.sleep(5); shot('71_contact')
     for t in ('Cancel', 'CANCEL', 'Skip'): tap_text(t, 0)
@@ -178,9 +180,13 @@ def part_extras():
     time.sleep(1); on = {}
     for i in range(26):
         for d, state, b in nodes():
-            if d in on or not (250 < (b[1] + b[3]) / 2 < 2000): continue
+            p = pet() or (0, 0, 0, 0); X, Y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+            # питомец может сидеть прямо на переключателе — тогда касание достанется ему
+            if d in on or not (250 < Y < 2000) or (p[0] - 60 < X < p[2] + 60 and p[1] - 60 < Y < p[3] + 60): continue
             sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1.2)
-            on[d] = dict((q[0], q[1]) for q in nodes()).get(d, False); shot(f'81_{len(on)}'); break      # появились настройки — всё сдвинулось, смотрим заново
+            state = dict((q[0], q[1]) for q in nodes()).get(d, False)
+            if not state: continue
+            on[d] = state; shot(f'81_{len(on)}'); break      # появились настройки — всё сдвинулось, смотрим заново
         else: sh('input swipe 900 1500 900 1000 400'); time.sleep(1)
         if len(on) == 9: break
     check('все девять включаются', len(on) == 9 and all(on.values()), on); check('друг пришёл', 'друг пришёл' in journal())
@@ -199,7 +205,7 @@ def part_scenes():
     sh(f"mkdir -p {d}; echo '{xml}' > {d}/pet_prefs.xml; chown -R $(stat -c %u:%g /data/data/{PKG}) {d}; chmod 660 {d}/pet_prefs.xml; restorecon -R {d}")
     sh('dumpsys battery unplug; dumpsys battery set level 60'); show('input keyevent KEYCODE_HOME'); r = rec('scenes', 175); time.sleep(1); check('друг пришёл', 'друг пришёл' in journal())
     def scene(a, name, sec, shots=3, act=None):
-        k = journal().count(f'сценка: {name}'); cmd(a) if a else None; time.sleep(1.2)
+        k = journal().count(f'сценка: {name}'); (cmd if a.isupper() else sh)(a); time.sleep(1.2)
         for i in range(shots):
             time.sleep(sec / shots); shot(f'90_{name}_{i}')
             if act: act()
@@ -208,8 +214,8 @@ def part_scenes():
     scene('FEED', 'food', 12); time.sleep(5); scene('BATH', 'bath', 9, act=lambda: sh('input swipe {0} {1} {2} {1} 500'.format(*(lambda c: (c[0]-60, c[1], c[0]+60))(press(pet(), None))))); time.sleep(8)
     scene('TAIL', 'tail', 5); time.sleep(6); scene('HIDE', 'hide', 24, 8, poke); time.sleep(25)
     scene('FETCH', 'fetch', 7, 5); cmd('BALL_OFF'); time.sleep(4); scene('BED', 'bed', 12); check('уложенный спит', True); poke(); time.sleep(9)
-    sh('dumpsys battery set ac 1; dumpsys battery set status 2'); scene(None, 'charge', 6, 2); time.sleep(9)
-    sh('dumpsys battery set ac 0; dumpsys battery set status 3; dumpsys battery set level 12'); scene(None, 'battery', 9, 2); time.sleep(14); pull(r, 'scenes')
+    scene('dumpsys battery set ac 1; dumpsys battery set status 2', 'charge', 6, 2); time.sleep(9)
+    scene('dumpsys battery set ac 0; dumpsys battery set status 3; dumpsys battery set level 12', 'battery', 9, 2); time.sleep(14); pull(r, 'scenes')
     # потрясли — обиделся; погладили — простил
     for _ in range(6): poke(); time.sleep(.15)
     time.sleep(5); shot('91_sulk'); check('обиделся', 'сценка: sulk' in journal()); time.sleep(3)

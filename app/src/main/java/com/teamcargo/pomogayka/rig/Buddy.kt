@@ -94,6 +94,7 @@ fun DrawnFox.dress(s: Scene?, unit: Float, held: Boolean = false) {
     heading = s.heading; speed = s.speed / unit; sit = if (s.pose == "sit") 1f else 0f; lie = if (s.pose == "lie") 1f else 0f; sleep = if (s.asleep) 1f else 0f
     expression = s.face ?: "neutral"; prop = s.prop; mouth = s.mouth; amount = s.amount; dip = s.dip; sink = s.sink; lift = s.lift * 400f / SCALE_W; crouch = s.crouch; bow = s.bow; stretch = s.stretch
     purr = s.purr; headTurn = s.headTurn; if (s.groove > 0f || !phones) groove = s.groove; blanket = s.blanket; wag = s.wag; wagHz = if (s.wag > 0.8f) 2f else 1f; shadow = if (s.sink > 1f) 0f else 1f
+    if (s.asleep) phones = false
     while (true) { val i = s.takeImpulse() ?: break; if (i != "land") impulse(i) }
 }
 private const val SCALE_W = DrawnFox.SCALE

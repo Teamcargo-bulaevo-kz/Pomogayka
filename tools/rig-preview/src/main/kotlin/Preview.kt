@@ -265,6 +265,8 @@ fun main(args: Array<String>) {
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
     if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
     if (args.getOrNull(6) == "trio") { trioMain(args); return }
+    if (args.getOrNull(6) == "below") { belowMain(); return }
+    if (args.getOrNull(6) == "sounds") { soundsMain(args[1]); return }
     if (args.getOrNull(6) == "scenes") { scenesMain(args); return }
     if (args.getOrNull(6) == "extras") { extrasMain(args); return }
     if (args.getOrNull(6) == "climb") { climbMain(args); return }
@@ -630,3 +632,30 @@ fun scenesMain(args: Array<String>) {
     println(if (bad == 0) "ИТОГ: всё хорошо" else "ИТОГ: ПЛОХО $bad"); if (bad > 0) System.exit(1)
 }
 private var curX = 0f; private var curY = 0f
+
+/** Все звуки подряд в один WAV и их мерки: длина, громкость, основная частота, щелчки на краях. */
+fun soundsMain(out: String) {
+    val all = java.io.ByteArrayOutputStream(); var bad = 0
+    for ((n, a) in Voice.all()) {
+        val s = Voice.pack(a); val r = Voice.RATE; val rms = kotlin.math.sqrt(s.sumOf { it.toDouble() * it } / s.size); val peak = s.maxOf { kotlin.math.abs(it.toInt()) }
+        var best = 0; var bm = 0.0; val mid = s.size / 3; val m = minOf(4096, s.size - mid)
+        for (f in 20..6000 step (if (m < 2000) 40 else 10)) { var x = 0.0; var y = 0.0; for (i in 0 until m) { val p = 2 * Math.PI * f * i / r; x += s[mid + i] * kotlin.math.cos(p); y += s[mid + i] * kotlin.math.sin(p) }; val e = x * x + y * y; if (e > bm) { bm = e; best = f } }
+        val clip = s.count { kotlin.math.abs(it.toInt()) >= 32760 }; val edge = maxOf(kotlin.math.abs(s.first().toInt()), kotlin.math.abs(s.last().toInt())); val ok = clip < 3 && edge < 900 && peak > 3000 && !a.any { it.isNaN() }; if (!ok) bad++
+        println("%s %-7s %.2f с, пик %d, средняя %.0f, громче всего %d Гц, края %d, срезано %d".format(if (ok) "OK   " else "ПЛОХО", n, s.size / r.toFloat(), peak, rms, best, edge, clip))
+        for (v in s) { all.write(v.toInt() / 2 and 255); all.write(v.toInt() / 2 shr 8) }; repeat(r / 2 * 2) { all.write(0) }
+    }
+    val b = all.toByteArray(); javax.sound.sampled.AudioSystem.write(javax.sound.sampled.AudioInputStream(b.inputStream(), javax.sound.sampled.AudioFormat(Voice.RATE.toFloat(), 16, 1, true, false), (b.size / 2).toLong()), javax.sound.sampled.AudioFileFormat.Type.WAVE, File(out))
+    println(if (bad == 0) "ИТОГ: звуки в порядке" else "ИТОГ: ПЛОХО $bad")
+}
+
+/** Не свисает ли спящий ниже окошка: сколько единиц рига рисуется под землёй. На телефоне и ПК внизу есть 33. */
+fun belowMain() {
+    var bad = 0
+    for (pet in listOf("fox", "cat", "dog")) for (pose in listOf("curl", "loaf", "side", "back")) for (cover in listOf(false, true)) {
+        val f = com.teamcargo.pomogayka.rig.DrawnFox(); f.setPet(pet, null); f.sit = 0f; f.lie = 1f; f.sleep = 1f; f.napPose = pose; f.blanket = cover; f.shadow = 0f; f.heading = 30f; var low = 0
+        for (i in 0 until 30 * 9) { f.update(1f / 30f); if (i < 120 || i % 15 != 0) continue
+            val im = BufferedImage(400, 500, BufferedImage.TYPE_INT_ARGB); val g = im.createGraphics(); f.draw(J2DCanvas(g, emptyList())); g.dispose()
+            for (y in 499 downTo 393) if ((0 until 400).any { im.getRGB(it, y) ushr 24 > 90 }) { low = maxOf(low, y - 392); break } }
+        if (low > 32) bad++; println("%s %s %s%s: %d".format(if (low > 32) "ПЛОХО" else "OK   ", pet, pose, if (cover) " под одеялом" else "", low)) }
+    println(if (bad == 0) "ИТОГ: всё хорошо" else "ИТОГ: ПЛОХО $bad")
+}

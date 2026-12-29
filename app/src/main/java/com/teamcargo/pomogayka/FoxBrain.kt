@@ -384,9 +384,11 @@ class FoxBrain(
     /** Кнопки приложения: hide, fetch, tail, food, bath, bed. */
     fun playFromButton(kind: String) {
         if (nest != null) { call(); return }
-        if (kind == "fetch") { if (ball == null) giveBall(); if (ball != null) fetch(); return }
-        playScene(Need(kind))
+        if (kind == "fetch" && ball == null) giveBall()
+        // занят (ловит клубок, доигрывает прикол) — не теряем просьбу, начнёт чуть позже
+        if (!playScene(Need(kind))) { wish = kind; wishUntil = SystemClock.uptimeMillis() + 9_000 } else wish = ""
     }
+    private var wish = ""; private var wishUntil = 0L
 
     /** Что делает — для друга. */
     fun tell(b: Buddy) {
@@ -425,7 +427,7 @@ class FoxBrain(
 
     /** Где сидеть: нижний угол, а когда печатают — над клавиатурой. */
     private fun corner(m: String): FloatArray {
-        val cx = if (x > maxX / 2f) maxX else 0f
+        val cx = if (x > maxX / 2f && !MainActivity.open) maxX else 0f      // в нашем приложении справа переключатели
         if (m == "game") return floatArrayOf(cx, minY + 30 * density)              // внизу в играх кнопки
         if (m == "call") return floatArrayOf(cx, minY + (maxY - minY) * 0.45f)
         if (m != "type") return floatArrayOf(cx, maxY - 36 * density)
@@ -548,6 +550,7 @@ class FoxBrain(
     /** Пора принести записку, порадоваться зарядке или обидеться. */
     private fun urgent(now: Long) {
         val l = life ?: return
+        if (wish != "") { if (now > wishUntil || nest != null || playScene(Need(wish))) wish = "" else return }
         if (scene != null && !sceneAuto || mode != Mode.AUTO || touching || nest != null || tired || !view.cartoon || view.rigBusy || (now - climbAt < 400 && scene == null) || att.mode(now) == "call") return
         val n = l.urgent(asleep) ?: return
         playScene(n)

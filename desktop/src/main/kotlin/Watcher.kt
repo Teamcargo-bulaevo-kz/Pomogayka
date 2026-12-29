@@ -15,6 +15,7 @@ import java.awt.Point
 class Watcher(private val att: Attention) {
     private interface User32 : Library { fun GetLastInputInfo(p: LastInput): Boolean; fun GetAsyncKeyState(key: Int): Short }
     private interface Power : Library { fun CallNtPowerInformation(level: Int, i: Pointer?, il: Int, o: IntByReference, ol: Int): Int }
+    private interface Shell : Library { fun SHQueryUserNotificationState(o: IntByReference): Int }
     private interface Graphics : Library { fun CGEventSourceCounterForEventType(state: Int, type: Int): Int }
     @Structure.FieldOrder("cbSize", "dwTime")
     class LastInput : Structure() { @JvmField var cbSize = 8; @JvmField var dwTime = 0 }
@@ -22,6 +23,7 @@ class Watcher(private val att: Attention) {
     private val os = System.getProperty("os.name").lowercase()
     private val user = if ("windows" in os) load { Native.load("user32", User32::class.java) } else null
     private val power = if ("windows" in os) load { Native.load("powrprof", Power::class.java) } else null
+    private val shell = if ("windows" in os) load { Native.load("shell32", Shell::class.java) } else null
     private val mac = if ("mac" in os) load { Native.load("ApplicationServices", Graphics::class.java) } else null
     private fun <T> load(f: () -> T): T? = try { f() } catch (_: Throwable) { null }
     /** Умеет ли замечать печать и прокрутку на этой системе. */
@@ -32,12 +34,16 @@ class Watcher(private val att: Attention) {
     private var lastAt = 0L; private var streak = 0; private var waiting = 0L; private var keyAt = 0L
     private var keys = 0; private var wheel = 0; private var first = true
     private var askedAt = 0L; @Volatile private var busy = false; @Volatile var video = false; private set
+    @Volatile var music = false; private set
+    @Volatile var game = false; private set
+    /** До какого времени звучал сам питомец — это не музыка. */
+    @Volatile var mine = 0L
 
     fun poll(now: Long) {
         try { input(now) } catch (_: Throwable) {}
         if (now - askedAt > 2_000 && !busy) { askedAt = now; busy = true
-            Thread { try { video = playing() } catch (_: Throwable) {} finally { busy = false } }.apply { isDaemon = true; start() } }
-        att.video(video, now)
+            Thread { try { look() } catch (_: Throwable) {} finally { busy = false } }.apply { isDaemon = true; start() } }
+        att.video(video, now); att.music(music && !video && now - mine > 2_500, now); att.open(if (game) "game" else "", now)
     }
 
     private fun input(now: Long) {
@@ -67,13 +73,20 @@ class Watcher(private val att: Attention) {
         else if (now - keyAt > 110) { keyAt = now; att.key(now) }                    // нажал и отпустил — одна буква
     }
 
-    /** Кто-то просит не гасить экран — так делают браузеры и плееры, пока идёт видео. */
-    private fun playing(): Boolean {
-        power?.let { p -> val r = IntByReference(); return p.CallNtPowerInformation(16, null, 0, r, 4) == 0 && r.value and 2 != 0 }
-        if (mac != null) {
-            val p = ProcessBuilder("pmset", "-g", "assertions").redirectErrorStream(true).start()
-            return p.inputStream.bufferedReader().readText().lines().any { it.trim().startsWith("PreventUserIdleDisplaySleep") && it.trim().endsWith("1") }
-        }
-        return false
+    /**
+     * Видео — кто-то просит не гасить экран (так делают браузеры и плееры), музыка — звук идёт, а экран гаснуть может,
+     * игра — программа заняла весь экран целиком. Сам звук не слушается.
+     */
+    private fun look() {
+        val p = power
+        if (p != null) {
+            val r = IntByReference(); val v = if (p.CallNtPowerInformation(16, null, 0, r, 4) == 0) r.value else 0
+            video = v and 2 != 0; music = v and 1 != 0 && !video
+            val q = IntByReference(); game = shell != null && shell.SHQueryUserNotificationState(q) == 0 && q.value == 3
+        } else if (mac != null) {
+            val t = ProcessBuilder("pmset", "-g", "assertions").redirectErrorStream(true).start().inputStream.bufferedReader().readText().lines().map { it.trim() }
+            video = t.any { it.startsWith("PreventUserIdleDisplaySleep") && it.endsWith("1") }
+            music = !video && t.any { "coreaudiod" in it && "audio" in it.lowercase() }
+        } else music = java.io.File("/proc/asound").listFiles { f -> f.name.startsWith("card") }?.any { c -> c.listFiles { f -> f.name.matches(Regex("pcm\\d+p")) }?.any { d -> d.listFiles { f -> f.name.startsWith("sub") }?.any { runCatching { "RUNNING" in it.resolve("status").readText() }.getOrDefault(false) } == true } == true } == true
     }
 }

@@ -45,6 +45,7 @@ class DrawnFox {
     private fun pickNap(): String {
         napPose?.let { return it }
         if (basket > 0.5f) return "curl"
+        if (blanket) return if (nap == "curl") "loaf" else "curl"      // под одеялом на спине не спят
         val w = when (pet) { "cat" -> listOf("curl" to 3, "loaf" to 3, "side" to 2, "back" to 3); "dog" -> listOf("curl" to 1, "loaf" to 2, "side" to 3, "back" to 3); else -> listOf("curl" to 3, "loaf" to 2, "side" to 2, "back" to 1) }.filter { it.first != nap }
         var r = Random.nextInt(w.sumOf { it.second })
         return w.first { r -= it.second; r < 0 }.first
@@ -56,7 +57,7 @@ class DrawnFox {
         napAge += dt
         if (nap == "" || napT > napLen) {
             val first = nap == ""
-            nap = if (first && napPose == null && basket < 0.5f && lie < 1.5f && sitS.value > 0.5f && Random.nextFloat() < 0.6f) "nod" else pickNap()
+            nap = if (first && napPose == null && basket < 0.5f && lie < 1.5f && sitS.value > 0.5f && !blanket && Random.nextFloat() < 0.6f) "nod" else pickNap()
             napT = 0f; napLen = if (nap == "nod") 5.2f else 16f + Random.nextFloat() * 22f
             napSide = if (cos(turn * PI.toFloat() / 180f) >= 0f) 1f else -1f
             dreamKind = Random.nextInt(5)
@@ -480,7 +481,9 @@ class DrawnFox {
     // экранная проекция локальной точки
     private var sx = 0f; private var sy = 0f; private var sd = 0f
     private var rolled = false; private var rc = 1f; private var rs = 0f     // перекатился на бок или на спину
-    private val up0 get() = lift / size + gag.lift
+    private val up0 get() = lift / size + gag.lift + napUp
+    /** Спящий клубком и на спине свешивает ушки ниже земли — чуть приподнят, чтобы их не срезало краем окошка. */
+    private val napUp get() = 9f * sleepS.value.coerceIn(0f, 1f) * lieS.value.coerceIn(0f, 1f) * max(curlS.value.coerceIn(0f, 1f), smooth((abs(rollS.value) - 90f) / 60f))
     private fun proj(lx: Float, ly: Float, lz: Float) {
         var y = ly; var z = lz
         if (rolled) { val d = ly + 34f; y = -34f + d * rc - lz * rs; z = d * rs + lz * rc }

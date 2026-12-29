@@ -263,8 +263,15 @@ class MainActivity : Activity() {
         startService(Intent(this, FloatingAssistantService::class.java).setAction(action))
     }
 
+    override fun onPause() { open = false; super.onPause() }
+
+    companion object {
+        /** Открыто ли само приложение: тогда питомец не садится на переключатели. */
+        @Volatile var open = false; private set
+    }
+
     override fun onResume() {
-        super.onResume(); refresh()
+        super.onResume(); open = true; refresh()
         notifyButton.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) View.GONE else View.VISIBLE
         linesButton.text = if (ScreenLinesService.enabled) "Полоски видит ✓" else "Разрешить видеть полоски"
         val free = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
