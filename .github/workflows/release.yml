@@ -63,4 +63,4 @@ jobs:
           Файлы «Source code» не нужны: GitHub добавляет их сам, это исходный код.
           TXT
           gh release create "v1.0.${{ github.run_number }}" --target "$GITHUB_SHA" --latest --title "Помогайка 1.0.${{ github.run_number }}" --notes-file notes.md \
-            "Pomogayka-Windows.exe#🖥️ Для Windows — скачай и открой" "Pomogayka-Android.apk#📱 Для Android — скачай на телефон и открой"
+            "Pomogayka-Windows.exe#Для Windows — скачай и открой" "Pomogayka-Android.apk#Для Android — скачай на телефон и открой"
