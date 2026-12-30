@@ -977,14 +977,15 @@ fun renderFox(f: DrawnFox, size: Int): BufferedImage {
 
 /** Живая проверка на настоящем экране: снимает место, где питомец, и считает, сколько раз его там не оказалось (мигает), и сколько он ест процессора. */
 fun blinkTest(fox: Fox) = Thread {
-    Thread.sleep(8_000); val robot = Robot(); var none = 0; var shots = 0; var img: BufferedImage? = null; fun cpu() = ProcessHandle.current().info().totalCpuDuration().map { it.toMillis() }.orElse(0L)
+    Thread.sleep(8_000); val robot = Robot(); var none = 0; var times = 0; var gone = false; var shots = 0; var img: BufferedImage? = null; fun cpu() = ProcessHandle.current().info().totalCpuDuration().map { it.toMillis() }.orElse(0L)
     val c0 = cpu(); Thread.sleep(15_000); val load = (cpu() - c0) / 150
     repeat(120) { Thread.sleep(70); val b = fox.frame; val im = robot.createScreenCapture(b); var fur = 0
         for (y in 0 until im.height step 3) for (x in 0 until im.width step 3) { val p = im.getRGB(x, y); if ((p shr 16 and 255) > 180 && (p shr 8 and 255) in 80..190 && (p and 255) < 110) fur++ }
-        shots++; if (fur < 20) { none++; println("  пусто: снимок $it, окно ${b.x},${b.y} → ${fox.frame.x},${fox.frame.y}, рыжего $fur"); if (none == 1) ImageIO.write(im, "png", java.io.File("blink-empty.png")) }; if (it == 60) img = im }
+        shots++; if (fur < 20) { none++; if (!gone) times++; println("  пусто: снимок $it, окно ${b.x},${b.y} → ${fox.frame.x},${fox.frame.y}, рыжего $fur"); if (none == 1) ImageIO.write(im, "png", java.io.File("blink-empty.png")) }; gone = fur < 20; if (it == 60) img = im }
     img?.let { ImageIO.write(it, "png", java.io.File("blink.png")) }
-    println("питомца не видно на $none снимках из $shots; процессор: $load% одного ядра; масштаб экрана ${GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX}")
-    Runtime.getRuntime().halt(if (none > 6) 1 else 0)
+    println("питомец пропадал $times раз (снимков без него $none из $shots); процессор: $load% одного ядра; масштаб экрана ${GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX}")
+    // в «карандаше» и «норе» он нарочно исчезает на пару секунд — это один раз подряд; мигание — десятки раз
+    Runtime.getRuntime().halt(if (times > 4) 1 else 0)
 }.start()
 
 /** Значок программы для Windows (.ico с картинкой PNG внутри). */
