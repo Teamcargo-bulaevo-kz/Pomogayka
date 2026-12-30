@@ -133,6 +133,8 @@ class Climber(
     private var cur: Move? = null
     private var t = 0f; private var x0 = 0f; private var y0 = 0f; private var r0 = 0f; private var landed = false
     private var left = 8 + rnd.nextInt(8)      // сколько ещё затей
+    /** Хватит: доделывает начатое и слезает. */
+    fun enough() { left = 0 }
     private val seen = ArrayList<Bar>()
     private var lost = 0
     private var wantAt = Float.NaN

@@ -58,7 +58,7 @@ class FloatingAssistantService : Service() {
     private var activeSeconds = 0
     private var breakSeconds = 0
     private var reminderShown = false
-    private var lastInteraction = System.currentTimeMillis()
+    private var lastInteraction = wall()
     private var petMood = "idle"
     private var receiverRegistered = false
     private var brain: FoxBrain? = null
@@ -70,22 +70,27 @@ class FloatingAssistantService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    screenOn = false; screenUnlocked = false; screenOffAt = System.currentTimeMillis()
+                    screenOn = false; screenUnlocked = false; screenOffAt = wall()
                     brain?.onScreenOff() ?: setPetMood("sleep"); friend?.pause()
                 }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; screenUnlocked = false; if (brain == null) setPetMood("sleep") }
-                Intent.ACTION_USER_PRESENT -> {
-                    friend?.resume()
-                    screenUnlocked = true; lastInteraction = System.currentTimeMillis()
-                    val b = brain
-                    if (b != null) b.onUnlock(if (screenOffAt > 0) System.currentTimeMillis() - screenOffAt else 0L) else setPetMood("idle")
-                }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; screenUnlocked = false; if (brain == null) setPetMood("sleep"); handler.postDelayed({ noLock() }, 700L) }
+                Intent.ACTION_USER_PRESENT -> unlocked()
             }
         }
     }
 
+    private fun unlocked() {
+        if (screenUnlocked) return
+        screenUnlocked = true; lastInteraction = wall(); friend?.resume()
+        val b = brain
+        if (b != null) b.onUnlock(if (screenOffAt > 0) wall() - screenOffAt else 0L) else setPetMood("idle")
+    }
+    /** Без экрана блокировки телефон о разблокировке не сообщает — иначе питомец так и остался бы спящей картинкой. */
+    private fun noLock() { if (screenOn && !screenUnlocked && (getSystemService(POWER_SERVICE) as PowerManager).isInteractive && !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) unlocked() }
+
     private val timerTask = object : Runnable {
         override fun run() {
+            noLock()
             if (breakSeconds > 0) {
                 // Перерыв отсчитывается по реальному времени, даже при выключенном экране.
                 breakSeconds--
@@ -96,7 +101,7 @@ class FloatingAssistantService : Service() {
                     if (screenOn && screenUnlocked) {
                         brain?.onBreakOver() ?: setPetMood("happy")
                         showMessage("Ура, ты отдохнул! Давай продолжим 😊", 4500L)
-                        handler.postDelayed(wanderTask, 2500L)
+                        if (brain == null) handler.postDelayed(wanderTask, 2500L)
                     }
                 }
             } else if (screenOn && screenUnlocked) {
@@ -104,7 +109,7 @@ class FloatingAssistantService : Service() {
                 activeSeconds++
                 val limit = getSharedPreferences("pet_prefs", MODE_PRIVATE).getInt("break_minutes", 25) * 60
                 if (!reminderShown && activeSeconds >= limit && opt.on(Feature.REMIND)) showBreakPrompt()
-                val idleFor = ((System.currentTimeMillis() - lastInteraction) / 1000L).toInt()
+                val idleFor = ((wall() - lastInteraction) / 1000L).toInt()
                 // у лисёнка свой распорядок (FoxBrain), у остальных — простые настроения по таймеру
                 if (brain == null) when {
                     idleFor >= 120 -> setPetMood("sleep")
@@ -132,7 +137,7 @@ class FloatingAssistantService : Service() {
     private var ticks = 0
 
     private fun everySecond() {
-        val now = System.currentTimeMillis(); val b = brain ?: return
+        val now = wall(); val b = brain ?: return
         life.second(now, screenOn && screenUnlocked && !b.inBasket)
         bubble?.let { life.dress(it.art, now, reading = it.prop == "book") }
         friend?.let { f -> f.buddy.rig.grow = 1f; if (opt.on(Feature.OUTFIT)) f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit(neck = if (opt.neck == "bow") "scarf" else "bow") else f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit() }
@@ -143,6 +148,8 @@ class FloatingAssistantService : Service() {
 
     /** Переключатели действуют сразу, без перезапуска. */
     private val onOption = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "fox_char") handler.post { brain?.newCharacter() }
+        if (key != null && key.endsWith("_coat")) handler.post { val v = bubble; val p = prefs.getString("pet", "fox") ?: "fox"; if (v != null && v.cartoon && key == com.teamcargo.pomogayka.rig.Coat.key(p)) { v.art.setPet(p, prefs.getString(key, null)); brain?.playOnce("hello") } }
         if (key == null || key.startsWith("f_") || key.startsWith("o_") || key == "friend_pet" || key == "m_born") handler.post { if (bubble != null) applyOptions() }
         if (key == "r_lesson_end" || key == "f_remind") handler.post { setAlarm(this) }
     }
@@ -167,7 +174,7 @@ class FloatingAssistantService : Service() {
                 area = { b.walkArea() }, look = { b.tell(it) }, onFrame = { dt, art -> friendVoice?.update(dt, art) ?: art.noises.clear() },
                 hand = { e, far -> val v = bubble; val at = IntArray(2); v?.getLocationOnScreen(at)
                     if (v == null || b.inBasket || hypot(e.rawX - at[0] - petW / 2f, e.rawY - at[1] - petH + petW * 0.5f) >= far) null
-                    else { ev -> if (ev.actionMasked == MotionEvent.ACTION_UP) lastInteraction = System.currentTimeMillis(); b.onTouch(ev) } })
+                    else { ev -> if (ev.actionMasked == MotionEvent.ACTION_UP) lastInteraction = wall(); b.onTouch(ev) } })
             android.util.Log.i("Pomogayka", "друг пришёл: $who")
         }
         everySecond()
@@ -194,7 +201,7 @@ class FloatingAssistantService : Service() {
         val sm = getSystemService(SENSOR_SERVICE) as android.hardware.SensorManager; val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PRESSURE) ?: return
         val l = object : android.hardware.SensorEventListener {
             override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
-            override fun onSensorChanged(e: android.hardware.SensorEvent) { sm.unregisterListener(this); life.pressure(System.currentTimeMillis(), e.values[0]) }
+            override fun onSensorChanged(e: android.hardware.SensorEvent) { sm.unregisterListener(this); life.pressure(wall(), e.values[0]) }
         }
         sm.registerListener(l, s, android.hardware.SensorManager.SENSOR_DELAY_NORMAL); handler.postDelayed({ sm.unregisterListener(l) }, 5_000)
     }
@@ -272,7 +279,7 @@ class FloatingAssistantService : Service() {
             val am = ctx.getSystemService(ALARM_SERVICE) as android.app.AlarmManager; val i = Intent(ctx, FloatingAssistantService::class.java).setAction(TIMER); val f = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(ctx, 22, i, f) else PendingIntent.getService(ctx, 22, i, f)
             val at = opt.lessonEnd
-            if (at <= System.currentTimeMillis() || !opt.on(Feature.REMIND)) { am.cancel(pi); return }
+            if (at <= wall() || !opt.on(Feature.REMIND)) { am.cancel(pi); return }
             // «будильник» — единственный вид, который телефон не откладывает
             try { am.setAlarmClock(android.app.AlarmManager.AlarmClockInfo(at, PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), f)), pi) } catch (_: Exception) { am.set(android.app.AlarmManager.RTC_WAKEUP, at, pi) }
         }
@@ -326,7 +333,7 @@ class FloatingAssistantService : Service() {
         val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 21, call, f) else PendingIntent.getService(this, 21, call, f)
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka_call") else Notification.Builder(this)
         val who = when (prefs.getString("pet", "fox")) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
-        nm.notify(SLEEPING, b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("$who спит в корзинке 💤").setContentText("Нажми, чтобы позвать").setContentIntent(pi)
+        nm.notify(SLEEPING, b.setSmallIcon(R.drawable.ic_paw).setContentTitle("$who спит в корзинке 💤").setContentText("Нажми, чтобы позвать").setContentIntent(pi)
             .setOngoing(true).setShowWhen(false).addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Позвать", pi).build()).build())
         @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
@@ -390,7 +397,7 @@ class FloatingAssistantService : Service() {
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("pomogayka", "Помогайка", NotificationManager.IMPORTANCE_MIN))
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka") else Notification.Builder(this)
-        startForeground(1, builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
+        startForeground(1, builder.setSmallIcon(R.drawable.ic_paw).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
             .addAction(command(13, "В корзинку", BASKET)).addAction(command(11, "Погладить", PET)).addAction(command(12, "Клубок", BALL_SWITCH)).build())
     }
 
@@ -404,13 +411,15 @@ class FloatingAssistantService : Service() {
         petH = (petW * PetAvatarView.HEIGHT_RATIO).toInt()
         params = WindowManager.LayoutParams(petW, petH, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 260
+            // появляется там, где был; открыто приложение — на своей полянке
+            val dm = resources.displayMetrics; val yard = MainActivity.yard
+            x = prefs.getFloat("pet_x", 24f).toInt().coerceIn(0, (dm.widthPixels - petW).coerceAtLeast(0))
+            y = (yard?.let { it[3].toInt() - petH } ?: prefs.getFloat("pet_y", 260f).toInt()).coerceIn(0, (dm.heightPixels - petH).coerceAtLeast(0))
             title = "pomogayka-pet"
         }
         bubble = PetAvatarView(this, pet).apply {
             setOnTouchListener { view, event ->
-                brain?.let { if (event.actionMasked == MotionEvent.ACTION_UP) lastInteraction = System.currentTimeMillis(); return@setOnTouchListener it.onTouch(event) }
+                brain?.let { if (event.actionMasked == MotionEvent.ACTION_UP) lastInteraction = wall(); return@setOnTouchListener it.onTouch(event) }
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         moveAnimator?.cancel()
@@ -422,7 +431,7 @@ class FloatingAssistantService : Service() {
                         startX = params.x; startY = params.y
                         dragTargetX = params.x.toFloat()
                         dragTargetY = params.y.toFloat()
-                        lastInteraction = System.currentTimeMillis()
+                        lastInteraction = wall()
                         setPetMood("happy")
                         startDragChase()
                         true
@@ -566,7 +575,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun wander() {
-        if (bubble == null || !::params.isInitialized || !screenOn || breakSeconds > 0 || isDragging) return
+        if (brain != null || bubble == null || !::params.isInitialized || !screenOn || breakSeconds > 0 || isDragging) return
         if (petMood == "sleep" || petMood == "sleepy" || petMood == "tired") return
         val metrics = resources.displayMetrics
         val maxX = (metrics.widthPixels - petW - 12).coerceAtLeast(24)
@@ -591,8 +600,10 @@ class FloatingAssistantService : Service() {
 
     private fun showBreakPrompt() {
         reminderShown = true
+        // не нажали — облачко уходит, а через десять минут напомнит ещё раз
+        handler.postDelayed({ if (breakSeconds == 0 && reminderShown) { reminderShown = false; activeSeconds = (prefs.getInt("break_minutes", 25) * 60 - 600).coerceAtLeast(0) } }, 41_000L)
         brain?.onTired() ?: setPetMood("tired")
-        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, чтобы начать отдых.", 0L) {
+        showMessage("Я немного устал 💤 Давай отдохнём 5 минут? Встань, посмотри вдаль и попей воды. Нажми сюда, чтобы начать отдых.", 40_000L) {
             removeHint()
             breakSeconds = 5 * 60
             brain?.onBreakStart() ?: setPetMood("sleep")

@@ -103,10 +103,10 @@ class Life(val opt: Options, val mem: Memory) {
             n.kind.startsWith("ask:") -> { mem.asked = now; AskScene(x, y, w, area, n.kind.substring(4)) }
             n.kind == "food" -> EatScene(x, y, w, area)
             n.kind == "bath" -> BathScene(x, y, w, area)
-            n.kind == "bed" -> BedScene(x, y, w, area, if (Clock.at(now).let { it.hour >= 20 || it.hour < 7 }) 6 * 3600f else 600f)
+            n.kind == "bed" -> BedScene(x, y, w, area, if (Clock.at(now).let { it.hour >= 20 || it.hour < 7 }) 900f else 120f)
             n.kind == "dance" -> DanceScene(x, y, w, area, 9f + Random.nextFloat() * 8f)
             n.kind == "spot" -> mem.favourite()?.let { WaitScene(x, y, w, area, area[0] + (area[2] - area[0]) * it[0], area[1] + (area[3] - area[1]) * it[1], listOf("", "Вот тут меня обычно гладят 🐾", "Погладишь?").random()) }
-            else -> null
+            else -> Whims.scene(n.kind, p)
         }
     }
     /** Сценка кончилась или её прервали. */

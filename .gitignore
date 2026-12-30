@@ -5,3 +5,6 @@ tools/rig/work/
 desktop/build/
 desktop/.gradle/
 desktop/.kotlin/
+tools/app-sim/build/
+tools/app-sim/.gradle/
+tools/app-sim/.kotlin/

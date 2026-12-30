@@ -4,6 +4,9 @@ import com.teamcargo.pomogayka.rig.Bar
 import com.teamcargo.pomogayka.rig.ScreenFrame
 import kotlin.random.Random
 
+/** Который час. Отдельно — чтобы проверки могли прожить сутки за минуту. */
+internal var wall: () -> Long = { System.currentTimeMillis() }
+
 /** Случайное число в диапазоне [from, until). */
 internal fun rndF(from: Float, until: Float) = from + Random.nextFloat() * (until - from)
 

@@ -62,7 +62,7 @@ abstract class Scene(var x: Float, var y: Float, protected val w: Float, protect
     fun takeImpulse(): String? = cues.removeFirstOrNull()
     fun takeWords(): String? = words.removeFirstOrNull()
     protected fun cue(n: String) { cues += n }
-    protected fun say(vararg s: String) { words += s.random() }
+    protected fun say(vararg s: String) { s.random().let { if (it != "") words += it } }
 
     private var vel = 0f
     private val run: Iterator<Unit> by lazy { iterator { play() } }
@@ -125,6 +125,7 @@ class HideScene(x: Float, y: Float, w: Float, area: FloatArray, private val spot
             sit(); face = "happy"; wag = 1f; cue(if (got) "hearts" else "wave")
             if (got) say("Нашёл! 😄", "Ой! Как ты догадался?", "Ладно-ладно, нашёл!") else say("А я тут! 🙈", "Не нашёл, не нашёл!")
             wait(1.9f)
+            if (!got) break      // никто не ищет — дальше не прячется
         }
         face = "happy"; bow = 1f; pose = "stand"; heading = if (inward > 0) 25f else 155f; wait(1.2f); bow = 0f; sit(); wait(0.5f)
     }

@@ -19,6 +19,14 @@ enum class Feature(val key: String, val title: String, val about: String) {
     DEVICE("f_device", "Чувствует телефон", "Замечает зарядку, севшую батарею, ночь и перемену погоды.")
 }
 
+/** Повадки, которые есть у него сразу. Любую можно выключить. */
+enum class Habit(val key: String, val title: String, val about: String) {
+    COMPANY("h_company", "Подходит посмотреть", "Печатаешь, листаешь, читаешь или смотришь видео — подойдёт, посмотрит, посидит рядом и пойдёт дальше."),
+    FINGER("h_finger", "Бегает за пальцем", "Иногда мчится туда, где ты трогаешь экран, и балуется лапкой."),
+    CLIMB("h_climb", "Лазает по экрану", "От скуки забирается на стенки и прыгает по кнопкам и карточкам."),
+    TALK("h_talk", "Говорит", "Иногда над ним появляется облачко со словами.")
+}
+
 /** Праздники со своим нарядом. */
 enum class Holiday(val title: String, val head: String, val eyes: String, val neck: String) {
     NEW_YEAR("Новый год", "santa", "", "scarf"), LOVE("День влюблённых", "", "hearts", "bow"), SPRING("8 Марта", "flower", "", "bow"),
@@ -43,6 +51,9 @@ data class Outfit(val head: String = "", val eyes: String = "", val neck: String
 class Options(val store: Store) {
     fun on(f: Feature) = store.text(f.key) == "1"
     fun set(f: Feature, v: Boolean) = store.put(f.key, if (v) "1" else "0")
+
+    fun on(h: Habit) = store.text(h.key) != "0"
+    fun set(h: Habit, v: Boolean) = store.put(h.key, if (v) "1" else "0")
 
     private fun pick(key: String, list: List<Pair<String, String>>) = store.text(key)?.takeIf { v -> list.any { it.first == v } } ?: list[0].first
     var head: String get() = pick("o_head", Outfit.HEAD); set(v) = store.put("o_head", v)
