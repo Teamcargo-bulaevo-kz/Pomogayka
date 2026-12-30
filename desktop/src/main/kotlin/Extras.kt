@@ -28,7 +28,7 @@ class Speaker {
     @Volatile var usedAt = 0L; private set
     fun play(pcm: ShortArray, volume: Float) {
         if (alive.get() >= 5) return
-        alive.incrementAndGet(); usedAt = System.currentTimeMillis() + pcm.size * 1000L / Voice.RATE
+        alive.incrementAndGet(); usedAt = nowMs() + pcm.size * 1000L / Voice.RATE
         pool.execute {
             try {
                 val f = AudioFormat(Voice.RATE.toFloat(), 16, 1, true, false)
@@ -59,14 +59,14 @@ class Words {
     init { win.contentPane = panel; panel.addMouseListener(object : MouseAdapter() { override fun mousePressed(e: MouseEvent) { until = 0L } }) }
     val shown get() = win.isVisible
     fun say(s: String) {
-        text = s; until = System.currentTimeMillis() + 2200 + 60 * s.length
+        text = s; until = nowMs() + 2200 + 60 * s.length
         val m = panel.getFontMetrics(font); val out = ArrayList<String>(); var cur = ""
         for (word in s.split(' ')) { val t = if (cur == "") word else "$cur $word"; if (m.stringWidth(t) > 240 && cur != "") { out += cur; cur = word } else cur = t }
         lines = out + cur; win.setSize(lines.maxOf { m.stringWidth(it) } + 28, lines.size * m.height + 18); panel.repaint()
     }
     /** Держится над головой: (x, y) — земля под питомцем. */
     fun update(x: Float, y: Float) {
-        val see = System.currentTimeMillis() < until
+        val see = nowMs() < until
         if (see) { val b = screenBounds(); val top = (y - W * 0.86f - win.height).toInt(); win.setLocation((x - win.width / 2f).toInt().coerceIn(b.x + 4, max(b.x + 4, b.maxX.toInt() - win.width - 4)), if (top > b.y) top else y.toInt() + 8) }
         if (see != win.isVisible) win.isVisible = see
     }
@@ -121,12 +121,42 @@ object Battery {
     } catch (_: Throwable) { null }
 }
 
-/** Окно «Дополнения»: девять переключателей и настройки к ним. Все выключены, пока не включат. */
+/** Переключатель вместо галочки: сразу видно, включено или нет. */
+class SwitchIcon(private val on: Boolean, private val h: Int = 22) : Icon {
+    override fun getIconWidth() = h * 2; override fun getIconHeight() = h
+    override fun paintIcon(c: Component, g0: Graphics, x: Int, y: Int) {
+        val g = g0.create() as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); val w = iconWidth - 4f
+        g.color = if (on) Color(247, 149, 63) else Color(190, 183, 175); g.fill(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), w, h.toFloat(), h.toFloat(), h.toFloat()))
+        g.color = Color.WHITE; g.fillOval((x + if (on) w - h + 3 else 3f).toInt(), y + 3, h - 6, h - 6)
+        if (c.isFocusOwner) { g.color = Color(90, 70, 50, 140); g.draw(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), w - 1, h - 1f, h.toFloat(), h.toFloat())) }; g.dispose()
+    }
+}
+
+/** Кнопка в стиле питомца; [dot] — кружок цвета. Выбранная — оранжевая. */
+class Chip(t: String, private val dot: Color? = null) : JToggleButton(t) {
+    init { isContentAreaFilled = false; isFocusPainted = false; isBorderPainted = false; isOpaque = false; font = font.deriveFont(Font.PLAIN, 14f); foreground = Color(48, 45, 42); border = BorderFactory.createEmptyBorder(8, if (dot == null) 14 else 34, 8, 14); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
+    override fun paintComponent(g0: Graphics) {
+        val g = g0.create() as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.color = if (isSelected) Color(247, 149, 63) else if (model.isPressed) Color(222, 214, 204) else if (model.isRollover) Color(233, 226, 217) else Color(241, 236, 229)
+        g.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), 20f, 20f))
+        if (dot != null) { g.color = dot; g.fillOval(12, height / 2 - 7, 14, 14); g.color = Color(0, 0, 0, 90); g.drawOval(12, height / 2 - 7, 14, 14) }
+        if (isFocusOwner) { g.color = Color(90, 70, 50, 140); g.draw(RoundRectangle2D.Float(1f, 1f, width - 3f, height - 3f, 18f, 18f)) }
+        super.paintComponent(g); g.dispose()
+    }
+}
+
+/** Окно настроек: большой выключатель, кто живёт, повадки и девять дополнений (выключены, пока не включат). */
 class Settings(private val fox: Fox, private val opt: Options, private val mem: Memory) {
-    private val win = JFrame("Помогайка — дополнения")
+    private val win = JFrame("Помогайка — настройки")
     private val fresh = ArrayList<() -> Unit>()
     private fun refresh() { for (f in fresh) f() }
-    private fun button(t: String, f: () -> Unit) = JButton(t).apply { addActionListener { f(); refresh() } }
+    val visible get() = win.isVisible
+    var onClose: () -> Unit = {}
+    private fun switch(t: String, now: () -> Boolean, size: Int = 22, set: (Boolean) -> Unit) = JCheckBox(t).apply { isOpaque = false; alignmentX = 0f; icon = SwitchIcon(false, size); selectedIcon = SwitchIcon(true, size); iconTextGap = 10; isFocusPainted = false
+        font = font.deriveFont(Font.BOLD, 15f); isSelected = now(); addActionListener { set(isSelected); refresh() }; fresh += { if (isSelected != now()) isSelected = now() } }
+    private fun head(t: String) = JLabel(t).apply { alignmentX = 0f; font = font.deriveFont(Font.BOLD, 17f); border = BorderFactory.createEmptyBorder(16, 0, 6, 0) }
+    private fun about(t: String) = JLabel("<html><div style='width:315px;color:#6b645c'>$t</div></html>").apply { alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 54, 6, 0) }
+    private fun button(t: String, f: () -> Unit) = Chip(t).apply { addActionListener { isSelected = false; f(); refresh() } }
     private fun left(vararg c: Component) = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)).apply { isOpaque = false; alignmentX = 0f; c.forEach { add(it) } }
     private fun <T> pick(title: String, list: List<Pair<T, String>>, now: () -> T, set: (T) -> Unit): JPanel {
         val b = JComboBox(list.map { it.second }.toTypedArray()); b.selectedIndex = list.indexOfFirst { it.first == now() }.coerceAtLeast(0)
@@ -137,7 +167,7 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
     private fun more(f: Feature): List<JComponent> = when (f) {
         Feature.SOUND -> listOf(left(button("Послушать") { fox.sayHello() }))
         Feature.MEMORY -> listOf(left(note { val h = mem.usualHours(); if (mem.days == 0) "Пока только знакомится с тобой." else "Дней вместе: ${mem.days}." + if (h.isEmpty()) " Привычки ещё запоминает." else " Ждёт тебя в ${h.joinToString(", ") { "$it:00" }}." }))
-        Feature.GROWTH -> listOf(left(note { val now = System.currentTimeMillis(); val g = if (opt.on(f)) mem.grown(now) else 0f; "Ему дней: ${mem.ageDays(now).toInt()}. " + if (g >= 1f) "Уже взрослый!" else "Подрос на ${(g * 100).toInt()}%." }, button("Снова малыш") { mem.born = System.currentTimeMillis(); fox.apply() }))
+        Feature.GROWTH -> listOf(left(note { val now = nowMs(); val g = if (opt.on(f)) mem.grown(now) else 0f; "Ему дней: ${mem.ageDays(now).toInt()}. " + if (g >= 1f) "Уже взрослый!" else "Подрос на ${(g * 100).toInt()}%." }, button("Снова малыш") { mem.born = nowMs(); fox.apply() }))
         Feature.CARE -> listOf(left(button("Покормить") { fox.play(Need("food")) }, button("Искупать") { fox.play(Need("bath")) }, button("Уложить") { fox.play(Need("bed")) }))
         Feature.GAMES -> listOf(left(button("Прятки") { fox.play(Need("hide")) }, button("Принеси мячик") { fox.play(Need("fetch")) }, button("Поймай хвост") { fox.play(Need("tail")) }))
         Feature.OUTFIT -> listOf(pick("Голова", Outfit.HEAD, { opt.head }) { opt.head = it; fox.apply() }, pick("Глаза", Outfit.EYES, { opt.eyes }) { opt.eyes = it; fox.apply() }, pick("Шея", Outfit.NECK, { opt.neck }) { opt.neck = it; fox.apply() },
@@ -145,24 +175,42 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
         Feature.FRIEND -> listOf(pick("Кто", PETS, { opt.friend(fox.pet) }) { opt.setFriend(it); fox.apply() })
         Feature.REMIND -> listOf(pick("Попить воды", Options.WATER.map { it to if (it == 0) "не напоминать" else "каждые $it мин" }, { opt.water }) { opt.water = it }, pick("Пора спать", Options.BED.map { it to it.ifEmpty { "не напоминать" } }, { opt.bed }) { opt.bed = it },
             pick("Урок", Options.LESSON.map { it to "$it мин" }, { opt.lesson }) { opt.lesson = it },
-            left(button("") { opt.lessonEnd = if (opt.lessonEnd > System.currentTimeMillis()) 0L else System.currentTimeMillis() + opt.lesson * 60_000L }.also { b -> fresh += { val e = opt.lessonEnd; b.text = if (e > System.currentTimeMillis()) "Остановить таймер (до ${"%tR".format(e)})" else "Начать урок" } }))
+            left(button("") { opt.lessonEnd = if (opt.lessonEnd > nowMs()) 0L else nowMs() + opt.lesson * 60_000L }.also { b -> fresh += { val e = opt.lessonEnd; b.text = if (e > nowMs()) "Остановить таймер (до ${"%tR".format(e)})" else "Начать урок" } }))
         Feature.DEVICE -> listOf(left(note { if (Battery.read() == null) "Батареи нет, а барометра у компьютера не бывает: остаётся ночной колпак." else "Замечает зарядку, севшую батарею и ночь. Дождь — только на телефоне с барометром." }))
     }
 
     init {
         val root = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); border = BorderFactory.createEmptyBorder(14, 16, 16, 16); background = Color(250, 248, 244) }
-        root.add(JLabel("Сначала всё выключено. Включай, что нравится, — подействует сразу.").apply { alignmentX = 0f })
+        root.add(switch("Питомец на экране", { fox.on }, 34) { fox.power(it) }.apply { font = font.deriveFont(Font.BOLD, 20f) })
+        root.add(about("Выключишь — уснёт в корзинке и через 15 секунд пропадёт. Включишь — вылезет."))
+
+        root.add(head("Кто живёт на экране"))
+        val pets = left(); for ((id, t) in PETS) pets.add(Chip(t).apply { addActionListener { if (fox.pet != id) fox.setPet(id); refresh() }; fresh += { isSelected = fox.pet == id } }); root.add(pets)
+        val coats = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false; alignmentX = 0f }; root.add(coats); var shown = ""; val marks = ArrayList<Pair<String, Chip>>()
+        fresh += {
+            if (shown != fox.pet) { shown = fox.pet; coats.removeAll(); marks.clear()
+                for (part in Coat.list(shown).chunked(3)) coats.add(left(*part.map { c -> Chip(c.title, Color(if (c.furLight == 0) 0xF27F2A else c.furLight)).apply { addActionListener { fox.setCoat(c.id); refresh() } }.also { marks += c.id to it } }.toTypedArray())); coats.revalidate(); coats.repaint() }
+            val now = Coat.of(shown, prefs.get(Coat.key(shown), null)).id; marks.forEach { (id, b) -> b.isSelected = id == now }
+        }
+        root.add(left(button("Погладить") { fox.petHim() }, button("Клубок") { if (fox.ball == null) fox.throwBall() else fox.removeBall() }, button("Прикол") { fox.prank() }, button("Полазить") { fox.climb() }))
+
+        root.add(head("Как себя ведёт"))
+        for (h in Habit.entries) { root.add(switch(h.title.replace("пальцем", "курсором"), { opt.on(h) }) { opt.set(h, it) }); root.add(about(h.about.replace("туда, где ты трогаешь экран", "за мышкой").replace("кнопкам и карточкам", "краям окон"))) }
+
+        root.add(head("Дополнения")); val rows = ArrayList<Pair<Feature, (Boolean) -> Unit>>()
+        root.add(left(button("Включить всё") { rows.forEach { it.second(true) } }, button("Выключить всё") { rows.forEach { it.second(false) } }))
         for (f in Feature.entries) {
-            val box = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false; alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 18, 0, 0) }
-            more(f).forEach { it.alignmentX = 0f; box.add(it) }; box.isVisible = opt.on(f)
-            root.add(Box.createVerticalStrut(10))
-            root.add(JCheckBox(f.title.replace("телефон", "компьютер"), opt.on(f)).apply { isOpaque = false; alignmentX = 0f; font = font.deriveFont(Font.BOLD, 15f)
-                addActionListener { opt.set(f, isSelected); if (f == Feature.REMIND && !isSelected) opt.lessonEnd = 0L; box.isVisible = isSelected; fox.apply(); refresh(); root.revalidate() } })
-            root.add(JLabel("<html><div style='width:360px;color:#6b645c'>${f.about.replace(", перерыв", "").replace("видео, музыка или звонок", "видео или музыка").replace(", ночь и перемену погоды", " и ночь")}</div></html>").apply { alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 22, 0, 0) }); root.add(box)
+            val box = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false; alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 48, 0, 0) }
+            more(f).forEach { it.alignmentX = 0f; box.add(it) }; fresh += { if (box.isVisible != opt.on(f)) { box.isVisible = opt.on(f); root.revalidate() } }
+            val set = { v: Boolean -> opt.set(f, v); if (f == Feature.REMIND && !v) opt.lessonEnd = 0L; fox.apply() }; rows += f to set
+            root.add(Box.createVerticalStrut(8)); root.add(switch(f.title.replace("телефон", "компьютер"), { opt.on(f) }, set = set))
+            root.add(about(f.about.replace(", перерыв", "").replace("видео, музыка или звонок", "видео или музыка").replace(", ночь и перемену погоды", " и ночь"))); root.add(box)
         }
         refresh()
         win.contentPane = JScrollPane(root).apply { verticalScrollBar.unitIncrement = 18; horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER }
         win.setSize(520, min(760, screenBounds().height - 60)); win.setLocationRelativeTo(null); win.defaultCloseOperation = JFrame.HIDE_ON_CLOSE
+        win.addWindowListener(object : java.awt.event.WindowAdapter() { override fun windowClosing(e: java.awt.event.WindowEvent) = onClose() })
+        Timer(600) { if (win.isVisible) refresh() }.start()      // убрали мышкой или из меню — переключатель это покажет
     }
     fun show() { refresh(); win.isVisible = true; win.toFront() }
 }

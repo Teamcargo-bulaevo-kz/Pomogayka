@@ -17,7 +17,7 @@ def tap_text(t, scrolls=7):
         sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
         try:
             for n in ET.fromstring(x[x.index('<?xml'):] if '<?xml' in x else x).iter('node'):
-                if t in n.get('text', '') and n.get('clickable') == 'true':
+                if (t in n.get('text', '') or t == n.get('content-desc')) and n.get('clickable') == 'true':
                     a = list(map(int, re.findall(r'\d+', n.get('bounds')))); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}'); return True
         except Exception as e: say('dump:', e)
         sh('input swipe 900 1700 900 900 1200'); time.sleep(1)      # медленно: быстрый бросок пролетает мимо кнопок
@@ -43,14 +43,34 @@ subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.
 subprocess.run(['adb', 'install', '-r', '-g', 'app-debug.apk'], check=True)
 sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
+def nodes():
+    """Переключатели на экране: (название, включён, рамка)."""
+    sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
+    try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x[x.index('<?xml'):]).iter('node') if n.get('checkable') == 'true']
+    except Exception as e: say('dump:', e); return []
+MASTER = 'Питомец на экране'
+def master(on):
+    """Большой выключатель наверху: привести в нужное положение."""
+    for _ in range(4):
+        m = next((n for n in nodes() if n[0] == MASTER), None)
+        if m and m[1] == on: return True
+        if m: b = m[2]; sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}')
+        time.sleep(1.5)
+    return False
 def part_app():
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('01_app')
-    check('кнопка «Позвать» нажимается', tap_text('Позвать')); time.sleep(3); shot('02_shown')
-    check('питомец на экране', pet() is not None, pet())
+    check('выключатель включает', master(True)); time.sleep(3); shot('02_shown')
+    check('питомец на экране', pet() is not None, pet()); time.sleep(9); low = 0
+    for i in range(12): p = pet(); low = max(low, p[3] if p else 9999); time.sleep(1.5); i % 4 or shot(f'02_yard_{i}')
+    check('гуляет по полянке, кнопки не закрывает', low < 800, f'ниже всего {low}')
     for t, n in (('Котик', 'cat'), ('Собачка', 'dog'), ('Лисёнок', 'fox')):
         check(f'выбор «{t}»', tap_text(t, 0)); time.sleep(3); shot('03_' + n)
-    for t in ('Погладить', 'Прикол', 'Полазить', 'Характер:', 'Окрас:'):
+    for t in ('Огонёк', 'Рыжик', 'Погладить', 'Прикол', 'Полазить', 'Как себя ведёт', 'Игривый', 'Включить всё', 'Выключить всё'):
         check(f'кнопка «{t}»', tap_text(t)); time.sleep(1)
+    check('выключатель выключает', master(False)); time.sleep(3); shot('05_off'); check('пошёл в корзинку', 'в корзинку' in journal())
+    t = time.time()
+    while time.time() - t < 35 and frames(): time.sleep(1)
+    check('выключен: на экране никого', not frames(), f'через {time.time()-t:.0f} с'); shot('06_asleep'); check('включается снова', master(True)); time.sleep(8); check('вернулся', pet() is not None, pet())
     shot('04_app_down')
 
 def show(where='am start -a android.intent.action.DIAL'):
@@ -144,8 +164,10 @@ def part_owner():
         ok = f'вместе с хозяином — {what}' in journal(); check(name, ok)
         for _ in range(8): act(); time.sleep(.25)
         shot('70_' + what); say('  место:', pet()); return ok
-    r = rec('owner', 100)
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(9); n = [0]
+    r = rec('owner', 100); n = [0]
+    # листаем чужую программу: в своей он просто гуляет по полянке
+    files = lambda: sh('am start -a android.intent.action.VIEW_DOWNLOADS')
+    sh('mkdir -p /sdcard/Download; for i in $(seq 100 160); do echo x > /sdcard/Download/file_$i.txt; done'); files(); time.sleep(9); shot('69_files')
     def swipe():
         # листаем мимо питомца: попадёшь по нему — это уже «отодвинули», и он в уголок не пойдёт
         n[0] += 1; p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'input swipe {x} 1500 {x} 900 250' if n[0] % 4 < 2 else f'input swipe {x} 900 {x} 1500 250')
@@ -154,22 +176,23 @@ def part_owner():
     for t in ('Cancel', 'CANCEL', 'Skip'): tap_text(t, 0)
     sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'EditText[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml')); say('  поле:', bool(m))
     if m: a = list(map(int, m.groups())); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}')
-    time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — печатает вместе', 14)
+    time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — подошёл посмотреть', 14); shot('71_peek')
+    t = time.time(); sat = lambda: re.search('вместе с хозяином — type(?!, подошёл)', journal())
+    while time.time() - t < 60 and not sat(): sh('input text a'); time.sleep(.3)
+    check('печатают — сел печатать вместе', bool(sat()), f'через {time.time()-t:.0f} с'); time.sleep(.5)
+    for _ in range(6): sh('input text a'); time.sleep(.25)
+    shot('71_types')
     sh('input keyevent KEYCODE_BACK; input keyevent KEYCODE_HOME'); time.sleep(8); cmd('WATCH'); time.sleep(9); shot('72_video'); check('кино — смотрит', 'вместе с хозяином — video' in journal()); cmd('WATCH'); time.sleep(4)
     pull(r, 'owner')
 
     # читает: перелистывает не спеша
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(6)
-    for _ in range(9):
+    files(); time.sleep(6)
+    for _ in range(14):
         swipe(); time.sleep(4.2)
         if 'вместе с хозяином — read' in journal(): break
     check('читают — достаёт книжку', 'вместе с хозяином — read' in journal()); time.sleep(4); shot('73_read')
 
 SWITCHES = ('Звуки', 'Характер и память', 'Растёт', 'Забота', 'Игры', 'Наряды', 'Второй зверёк', 'Напоминания', 'Чувствует телефон')
-def nodes():
-    sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
-    try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x[x.index('<?xml'):]).iter('node') if n.get('checkable') == 'true']
-    except Exception as e: say('dump:', e); return []
 def lesson():
     """Идёт ли урок — по записи самого приложения: в списке будильников остаются и прошлые звонки."""
     m = re.search(r'r_lesson_end">(\d+)<', sh(f'cat /data/data/{PKG}/shared_prefs/pet_prefs.xml')); return bool(m) and int(m.group(1)) > int(sh('date +%s')) * 1000
@@ -179,19 +202,20 @@ def start_lesson(scrolls):
         if lesson(): return
         sh('input swipe 900 1000 900 1500 1200'); time.sleep(3)
 def part_extras():
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); tap_text('Позвать'); time.sleep(9); seen = {}
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); master(True); time.sleep(9); seen = {}
     for i in range(9):
-        for d, on, _ in nodes(): seen.setdefault(d, on)
+        for d, on, _ in nodes():
+            if d in SWITCHES: seen.setdefault(d, on)
         if len(seen) == 9: break
         sh('input swipe 900 1500 900 900 400'); time.sleep(1)
     check('девять переключателей, все выключены', set(seen) == set(SWITCHES) and not any(seen.values()), seen); shot('80_all_off')
-    for _ in range(9): sh('input swipe 900 700 900 2000 200')
+    for _ in range(9): sh('input swipe 900 950 900 2000 200')
     time.sleep(1); on = {}
     for i in range(26):
         for d, state, b in nodes():
             p = pet() or (0, 0, 0, 0); X, Y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
             # питомец может сидеть прямо на переключателе — тогда касание достанется ему
-            if d in on or not (250 < Y < 2000) or (p[0] - 60 < X < p[2] + 60 and p[1] - 60 < Y < p[3] + 60): continue
+            if d not in SWITCHES or d in on or not (800 < Y < 2050) or (p[0] - 60 < X < p[2] + 60 and p[1] - 60 < Y < p[3] + 60): continue
             sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1.2)
             state = dict((q[0], q[1]) for q in nodes()).get(d, False)
             if not state: continue
@@ -235,6 +259,17 @@ def part_scenes():
     pids = sh(f'dumpsys media.audio_flinger | grep -c {pid()}'); say('  звук: дорожек', pids); check('питомец и друг живы', pet() is not None and 'pomogayka-friend' in sh('dumpsys window windows'))
     say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); sh('dumpsys battery reset')
 
+def part_life():
+    """Три минуты с хозяином, который тыкает в экран: бегает за пальцем, меняет занятия и нигде не засиживается."""
+    show('input keyevent KEYCODE_HOME'); r = rec('life', 175); t0 = time.time(); k = 0
+    while time.time() - t0 < 200:
+        k += 1; p = pet() or (0, 0, 0, 0); x, y = 200 + k * 397 % 700, 600 + k * 531 % 800
+        if (k // 12) % 3 < 2 and not (p[0] - 40 < x < p[2] + 40 and p[1] - 40 < y < p[3] + 40): sh(f'input tap {x} {y}')
+        time.sleep(1.2); k % 8 or shot(f'95_{k:03d}')
+    pull(r, 'life'); J = [l for l in sh('logcat -d -v epoch -s Pomogayka:I').splitlines() if 'занятие' in l or 'сценка' in l or 'засыпает' in l or 'проснулся' in l]
+    at = [float(l.split()[0]) for l in J]; gaps = [b - a for a, b in zip(at, at[1:])]; kinds = set(re.sub(r'.*(занятие|сценка)[: ]*', '', l) for l in J)
+    check('побежал за пальцем', 'hunt' in journal()); check('занятия разные', len(kinds) >= 6, sorted(kinds)); check('не залипает', bool(gaps) and max(gaps) < 110, f'дольше всего {max(gaps, default=0):.0f} с, занятий {len(J)}')
+
 def part_alone():
     show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []
     for i in range(20): time.sleep(3); pos.append(pet()); i % 2 or shot(f'30_alone_{i:02d}')
@@ -242,7 +277,7 @@ def part_alone():
     say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
 
 def part_alive():
-    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('кнопка «Позвать»', tap_text('Позвать')); time.sleep(2); a = pid()
+    sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('выключатель', master(True)); time.sleep(2); a = pid()
     sh('input keyevent KEYCODE_HOME'); time.sleep(1)
     m = re.search(r'Task\{\w+ #(\d+)[^\n]*pomogayka', sh('dumpsys activity recents')); check('задача найдена', bool(m))
     if m: sh(f'am stack remove {m.group(1)}')
@@ -250,6 +285,15 @@ def part_alive():
     a = pid(); sh(f'kill -9 {a}'); t = time.time(); time.sleep(1)
     while time.time() - t < 60 and not (pid() not in ('', a) and pet()): time.sleep(1)
     check('вернулся сам после закрытия процесса', pid() not in ('', a) and pet() is not None, f'{a} → {pid()}, через {time.time()-t:.0f} с'); shot('40_back')
+    # обновили приложение — возвращается сам
+    a = pid(); subprocess.run(['adb', 'install', '-r', '-g', 'app-debug.apk'], capture_output=True); t = time.time()
+    while time.time() - t < 40 and not (pid() not in ('', a) and pet()): time.sleep(1)
+    check('вернулся после обновления', pet() is not None, f'через {time.time()-t:.0f} с'); time.sleep(3)
+    # кнопка в шторке: выключить и включить
+    tile = f'{PKG}/.PetTile'; sh(f'cmd statusbar add-tile {tile}'); time.sleep(2); sh('cmd statusbar expand-settings'); time.sleep(3); shot('42_tile'); sh(f'cmd statusbar click-tile {tile}'); time.sleep(3); sh('cmd statusbar collapse'); check('кнопка в шторке выключает', 'в корзинку' in journal())
+    t = time.time()
+    while time.time() - t < 35 and frames(): time.sleep(1)
+    check('спрятался', not frames()); sh('cmd statusbar expand-settings'); time.sleep(2); sh(f'cmd statusbar click-tile {tile}'); time.sleep(2); sh('cmd statusbar collapse'); time.sleep(7); check('кнопка в шторке включает', pet() is not None); shot('43_tile_on')
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh('input swipe 900 1900 900 900 300'); time.sleep(1); shot('41_app_why')
 
 try: globals()['part_' + PART]()

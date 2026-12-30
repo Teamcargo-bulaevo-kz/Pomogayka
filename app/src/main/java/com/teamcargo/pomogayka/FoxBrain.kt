@@ -1083,7 +1083,7 @@ class FoxBrain(
         ) + more.map { (n, w) -> Triple<String, Float, () -> Unit>(n, w) { if (!playScene(Need(n), auto = true)) planIdle() } })
             .filter { if (hush) it.first in CALM else busy != "type" || it.first !in setOf("mischief", "seek", "ball") }
             // только что было — не хочется; после спокойного занятия тянет размяться, а не усесться ещё раз
-            .map { Triple(it.first, it.second * diary.taste(it.first) * (if (hush && it.first == "nap") 0.45f else 1f) * (if (lastPlan in QUIET && it.first in QUIET && !hush) 0.2f else 1f), it.third) }
+            .map { Triple(it.first, it.second * diary.taste(it.first) * (if (hush && it.first == "nap") 0.2f else 1f) * (if (lastPlan in QUIET && it.first in QUIET && !hush) 0.2f else 1f), it.third) }
         var r = Random.nextFloat() * plans.sumOf { it.second.toDouble() }.toFloat()
         val p = plans.firstOrNull { r -= it.second; r < 0f } ?: plans.first { it.first != "rest" }
         lastPlan = p.first; if (p.first == "nap") company.pause(now + 60_000)

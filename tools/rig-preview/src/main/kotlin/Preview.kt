@@ -597,7 +597,7 @@ fun scenesMain(args: Array<String>) {
     val area = floatArrayOf(110f, 260f, 970f, 2100f); val w = 220f
     class T : com.teamcargo.pomogayka.rig.Toy { override var cx = 700f; override var cy = 1500f; var vx = 500f; override val moving get() = kotlin.math.abs(vx) > 40; override val held = false; override val gone = false; var bitten = 0; override fun carry(x: Float, y: Float) { cx = x; cy = y; vx = 0f; bitten++ }; override fun drop() { cy += 20f } ; fun step(dt: Float) { cx = (cx + vx * dt).coerceIn(30f, 1050f); vx *= kotlin.math.exp(-1.6f * dt) } }
     val R = com.teamcargo.pomogayka.rig.DrawnFox.SCALE; val unit = w / 400f * R
-    val names = listOf("hide", "hide+", "fetch", "tail", "ask", "ask+", "eat", "bath", "bed", "note", "note+", "joy", "sulk", "wait", "dance", "charge", "battery", "rain")
+    val names = listOf("hide", "hide+", "fetch", "tail", "ask", "ask+", "eat", "bath", "bed", "note", "note+", "joy", "sulk", "wait", "dance", "charge", "battery", "rain", "nap", "nap+", "zoom", "bug", "dig", "edge", "hunt", "peek type", "peek scroll", "peek video")
     val pets = listOf("fox", "cat", "dog"); val dir = File(args[1]); dir.mkdirs()
     for ((ni, n) in names.withIndex()) {
         val pet = pets[ni % 3]; var longest = 0f; var jump = 0f; var out = 0f; var ok = true; var words = 0; var extra = ""
@@ -606,7 +606,9 @@ fun scenesMain(args: Array<String>) {
             val toy = T(); val f = com.teamcargo.pomogayka.rig.DrawnFox().apply { setPet(pets[(ni + r) % 3], null); grow = if (r % 4 == 1) 0f else 1f; if (r == 0) setPet(pet, null) }
             val x0 = 110f + Math.random().toFloat() * 860f; val y0 = 260f + Math.random().toFloat() * 1840f
             val s: com.teamcargo.pomogayka.rig.Scene = run { when (n) { "hide", "hide+" -> HideScene(x0, y0, w, area, listOf(floatArrayOf(300f, 900f, 0f), floatArrayOf(700f, 2100f, 0f), floatArrayOf(0f, 1200f, -1f), floatArrayOf(0f, 1700f, 1f)))
-                "fetch" -> FetchScene(x0, y0, w, area, toy, 540f, 1700f) { floatArrayOf(curX + (f.noseX - 200f) * unit, curY + (f.noseY - 392f) * unit) }; "tail" -> TailScene(x0, y0, w, area); "ask", "ask+" -> AskScene(x0, y0, w, area, "food"); "eat" -> EatScene(x0, y0, w, area); "bath" -> BathScene(x0, y0, w, area); "bed" -> BedScene(x0, y0, w, area, 20f)
+                "fetch" -> FetchScene(x0, y0, w, area, toy, 540f, 1700f) { floatArrayOf(curX + (f.noseX - 200f) * unit, curY + (f.noseY - 392f) * unit) }; "tail" -> TailScene(x0, y0, w, area); "nap", "nap+", "zoom", "bug", "dig", "edge" -> Whims.scene(n.trimEnd('+'), Place(x0, y0, w, area, emptyList()))!!
+                "hunt" -> { var at = floatArrayOf(300f, 900f, 0f); var k = 0; HuntScene(x0, y0, w, area, 10f) { if (++k % 160 == 0) at = floatArrayOf(110f + Math.random().toFloat() * 860f, 260f + Math.random().toFloat() * 1840f, at[2] + 1f); at } }
+                "peek type", "peek scroll", "peek video" -> PeekScene(x0, y0, w, area, 300f + 400f * Math.random().toFloat(), 1300f, n.substringAfter(' ')); "ask", "ask+" -> AskScene(x0, y0, w, area, "food"); "eat" -> EatScene(x0, y0, w, area); "bath" -> BathScene(x0, y0, w, area); "bed" -> BedScene(x0, y0, w, area, 20f)
                 "note", "note+" -> NoteScene(x0, y0, w, area, "water", "пей"); "joy" -> JoyScene(x0, y0, w, area, "ура", true); "sulk" -> SulkScene(x0, y0, w, area, 12f); "wait" -> WaitScene(x0, y0, w, area, 300f, 900f, "тут"); "dance" -> DanceScene(x0, y0, w, area, 10f); else -> DeviceScene(x0, y0, w, area, n, 0.4f) } }
             var t = 0f; var px = s.x; var py = s.y; var next = 0f
             while (!s.done && t < 200f) {

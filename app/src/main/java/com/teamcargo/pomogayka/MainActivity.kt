@@ -144,18 +144,21 @@ class MainActivity : Activity() {
         val c = card(root, "Дополнения")
         val count = label("", 13f, cHint); c.addView(count)
         fresh += { val n = Feature.entries.count { opt.on(it) }; count.text = if (n == 0) "Пока всё выключено. Включай, что нравится, — подействует сразу." else "Включено $n из ${Feature.entries.size}. Нажми на название — откроются настройки." }
-        c.addView(spaced(row(button("Включить всё") { featureSwitches.values.forEach { it.isChecked = true } }, button("Выключить всё") { featureSwitches.values.forEach { it.isChecked = false } })))
+        c.addView(spaced(row(button("Включить всё") { all(true) }, button("Выключить всё") { all(false) })))
         val icons = mapOf(Feature.SOUND to "🔊", Feature.MEMORY to "💛", Feature.GROWTH to "🍼", Feature.CARE to "🥣", Feature.GAMES to "🎾", Feature.OUTFIT to "🧣", Feature.FRIEND to "🐾", Feature.REMIND to "⏰", Feature.DEVICE to "🔋")
         for (f in Feature.entries) {
             val more = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
             featureSwitches[f] = toggle(c, f.title, f.about, opt.on(f), icons[f] ?: "", more) { on ->
                 opt.set(f, on); if (f == Feature.REMIND) { if (!on) opt.lessonEnd = 0L; FloatingAssistantService.setAlarm(this) }
-                if (!on) more.visibility = View.GONE; refresh()
+                more.visibility = if (on && !bulk) View.VISIBLE else View.GONE; if (!bulk) refresh()
             }
             controls(f, more)
             c.addView(more, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
     }
+
+    private var bulk = false
+    private fun all(on: Boolean) { bulk = true; featureSwitches.values.forEach { it.isChecked = on }; bulk = false; refresh() }
 
     private fun choice(name: String, list: List<Pair<String, String>>, get: () -> String, set: (String) -> Unit) = choiceOf(name, list, get, null, set)
     private fun spaced(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) } }
