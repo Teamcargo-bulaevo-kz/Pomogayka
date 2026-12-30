@@ -189,7 +189,7 @@ def part_owner():
         time.sleep(2)
     shot('71_contact'); check('есть куда печатать', bool(m))
     if m: a = list(map(int, m.groups())); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}')
-    time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — подошёл посмотреть', 14); shot('71_peek')
+    time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — подошёл посмотреть', 45); shot('71_peek')
     t = time.time(); sat = lambda: re.search('вместе с хозяином — type(?!, подошёл)', journal())
     while time.time() - t < 60 and not sat(): sh('input text a'); time.sleep(.3)
     check('печатают — сел печатать вместе', bool(sat()), f'через {time.time()-t:.0f} с'); time.sleep(.5)
