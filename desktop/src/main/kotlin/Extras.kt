@@ -80,7 +80,7 @@ class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatAr
     private val win = transparentWindow(W, H)
     private var hold = false; private var path = 0f; private var last = Point(); private var down = Point()
     private val panel = object : JPanel() {
-        init { isOpaque = false }
+        init { isOpaque = true }
         override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
             g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); buddy.rig.draw(sheet.canvas)
         }

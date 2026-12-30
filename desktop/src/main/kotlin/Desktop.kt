@@ -95,7 +95,7 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) : Toy {
     private var downAt = 0L; private var downP = Point()
     val win = transparentWindow(size, size)
     private val panel = object : JPanel() {
-        init { isOpaque = false }
+        init { isOpaque = true }
         override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
             g.scale(this@Ball.size / 100.0, this@Ball.size / 100.0); art.draw(sheet.canvas, squash)
         }
@@ -164,7 +164,7 @@ class BasketBox {
     val shown get() = want > 0f; private var rested = false
     private val win = transparentWindow(W, H)
     private val panel = object : JPanel() {
-        init { isOpaque = false }
+        init { isOpaque = true }
         override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
             g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); Basket.empty(sheet.canvas, k, h, t)
         }
@@ -240,6 +240,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
     private var stillFor = 9f                     // сколько секунд не идёт
     private var sleeping = false
     val asleep get() = sleeping
+    val frame: Rectangle get() = win.bounds
     private var lastMouse = mouseAt() ?: Point()
     private var lastMouseMove = nowMs()
     private var lastAction = nowMs()
@@ -273,7 +274,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
     private var batAt = -1f
 
     private val panel = object : JPanel() {
-        init { isOpaque = false }
+        init { isOpaque = true }
         override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { drawFox(it) }
     }
 
@@ -974,6 +975,18 @@ fun renderFox(f: DrawnFox, size: Int): BufferedImage {
     return img
 }
 
+/** Живая проверка на настоящем экране: снимает место, где питомец, и считает, сколько раз его там не оказалось (мигает), и сколько он ест процессора. */
+fun blinkTest(fox: Fox) = Thread {
+    Thread.sleep(8_000); val robot = Robot(); var none = 0; var shots = 0; var img: BufferedImage? = null; fun cpu() = ProcessHandle.current().info().totalCpuDuration().map { it.toMillis() }.orElse(0L)
+    val c0 = cpu(); Thread.sleep(15_000); val load = (cpu() - c0) / 150
+    repeat(120) { Thread.sleep(70); val b = fox.frame; val im = robot.createScreenCapture(b); var fur = 0
+        for (y in 0 until im.height step 3) for (x in 0 until im.width step 3) { val p = im.getRGB(x, y); if ((p shr 16 and 255) > 180 && (p shr 8 and 255) in 80..190 && (p and 255) < 110) fur++ }
+        shots++; if (fur < 20) { none++; println("  пусто: снимок $it, окно ${b.x},${b.y} → ${fox.frame.x},${fox.frame.y}, рыжего $fur"); if (none == 1) ImageIO.write(im, "png", java.io.File("blink-empty.png")) }; if (it == 60) img = im }
+    img?.let { ImageIO.write(it, "png", java.io.File("blink.png")) }
+    println("питомца не видно на $none снимках из $shots; процессор: $load% одного ядра; масштаб экрана ${GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX}")
+    Runtime.getRuntime().halt(if (none > 6) 1 else 0)
+}.start()
+
 /** Значок программы для Windows (.ico с картинкой PNG внутри). */
 fun icon(out: String) {
     val b = java.io.ByteArrayOutputStream(); ImageIO.write(renderFox(DrawnFox().apply { sit = 1f; heading = 75f; expression = "happy"; repeat(60) { update(0.03f) } }, 256), "png", b); val png = b.toByteArray()
@@ -1010,8 +1023,10 @@ fun selfTest(out: String) {
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--icon") { icon(args[1]); return }
     if (args.firstOrNull() == "--selftest") { selfTest(args.getOrElse(1) { "selftest.png" }); return }
-    // окошки маленькие и прозрачные: видеокарта тут только мешает (каждый кадр пришлось бы забирать из неё обратно)
-    if (!System.getProperty("os.name").startsWith("Mac")) for ((k, v) in listOf("sun.java2d.opengl" to "false", "sun.java2d.d3d" to "false", "sun.java2d.noddraw" to "true", "sun.java2d.xrender" to "false")) if (System.getProperty(k) == null) System.setProperty(k, v)
+    // Windows: окошки маленькие и прозрачные, видеокарта только мешает — каждый кадр пришлось бы забирать из неё обратно.
+    // Остальным нужен OpenGL: без него на Linux полупрозрачные места (тень, края) выходят слишком светлыми.
+    val win = System.getProperty("os.name").startsWith("Windows")
+    for ((k, v) in if (win) listOf("sun.java2d.opengl" to "false", "sun.java2d.d3d" to "false") else listOf("sun.java2d.opengl" to "true")) if (System.getProperty(k) == null) System.setProperty(k, v)
     LOG = "--log" in args
     if ("--watch" in args) { watchTest(); return }
     if ("--pace" in args) { paceTest(); System.exit(0) }
@@ -1026,6 +1041,7 @@ fun main(args: Array<String>) {
         val fox = if (temp != null) Fox(Options(PrefStore(prefs, temp))) else Fox(); fox.call()
         val settings by lazy { Settings(fox, fox.opt, fox.mem) }; fox.onSettings = { settings.show() }
         if ("--settings" in args) settings.show()
+        if ("--blink" in args) blinkTest(fox)
         if ("--hear" in args) fox.hearing = args[args.indexOf("--hear") + 1]
         args.indexOf("--play").takeIf { it >= 0 }?.let { i -> val list = args[i + 1].split(','); var k = 0; Timer(1500) { if (!fox.playing && k < list.size) { if (fox.play(Need(list[k], "water", "Попей водички 💧"))) k++ } }.apply { initialDelay = 9_500; start() } }
         if (LOG) println("ввод виден: ${fox.watches}")

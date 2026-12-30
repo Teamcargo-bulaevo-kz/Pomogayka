@@ -34,6 +34,11 @@ jobs:
         continue-on-error: true
         shell: bash
         run: java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -jar desktop/build/libs/Pomogayka.jar --pace
+      - name: Не мигает ли питомец на настоящем экране (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for s in 1 1.25 1.5; do java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dsun.java2d.uiScale=$s -jar desktop/build/libs/Pomogayka.jar --new --keep --blink; cp blink.png "blink-$s.png"; done
       - name: Package app (с встроенной Java)
         shell: bash
         run: |
@@ -52,3 +57,4 @@ jobs:
           path: |
             dist/
             selftest.png
+            blink-*.png

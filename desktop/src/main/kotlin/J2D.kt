@@ -51,6 +51,7 @@ class Beat { private var last = 0L
 /**
  * Кадр собирается в обычной картинке в памяти и попадает в окно одним куском. Если рисовать сотню фигур прямо в окно,
  * каждая едет в видеокарту отдельно, мелкими плитками, — это в разы дороже самого рисования.
+ * Панель должна быть isOpaque = true: тогда Swing не стирает окно перед каждым кадром.
  */
 class Sheet {
     private var img: java.awt.image.BufferedImage? = null; private var clean = IntArray(0)
@@ -63,6 +64,8 @@ class Sheet {
         val g = im.createGraphics(); g.scale(kx, ky)
         g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE)
         canvas.g = g; draw(g); g.dispose()
-        val old = to.transform; to.scale(1 / kx, 1 / ky); to.drawImage(im, 0, 0, null); to.transform = old
+        // новый кадр заменяет старый целиком, вместе с прозрачными местами: если сначала стирать окно, питомец мигает
+        val old = to.transform; val mix = to.composite; to.composite = java.awt.AlphaComposite.Src
+        to.scale(1 / kx, 1 / ky); to.drawImage(im, 0, 0, null); to.transform = old; to.composite = mix
     }
 }
