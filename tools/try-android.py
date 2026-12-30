@@ -12,11 +12,18 @@ def shot(n): open(f'try/{n}.png', 'wb').write(subprocess.run(['adb', 'exec-out',
 def check(name, ok, extra=''):
     say('OK ' if ok else 'ПЛОХО', name, extra)
     if not ok: bad.append(name)
+def dump():
+    """Что на экране. Старый файл стирается: если снимок не вышел (экран не успокоился), прошлый не сойдёт за новый."""
+    for _ in range(5):
+        x = sh('rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml >/dev/null 2>&1; cat /sdcard/u.xml')
+        if '<?xml' in x: return x[x.index('<?xml'):]
+        time.sleep(.7)
+    say('dump: не вышел'); return '<hierarchy/>'
 def tap_text(t, scrolls=7):
     for _ in range(scrolls + 1):
-        sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
+        x = dump()
         try:
-            for n in ET.fromstring(x[x.index('<?xml'):] if '<?xml' in x else x).iter('node'):
+            for n in ET.fromstring(x).iter('node'):
                 if (t in n.get('text', '') or t == n.get('content-desc')) and n.get('clickable') == 'true':
                     a = list(map(int, re.findall(r'\d+', n.get('bounds')))); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}'); return True
         except Exception as e: say('dump:', e)
@@ -45,8 +52,8 @@ sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
 def nodes():
     """Переключатели на экране: (название, включён, рамка)."""
-    sh('uiautomator dump /sdcard/u.xml'); x = sh('cat /sdcard/u.xml')
-    try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x[x.index('<?xml'):]).iter('node') if n.get('checkable') == 'true']
+    x = dump()
+    try: return [(n.get('content-desc'), n.get('checked') == 'true', list(map(int, re.findall(r'\d+', n.get('bounds'))))) for n in ET.fromstring(x).iter('node') if n.get('checkable') == 'true']
     except Exception as e: say('dump:', e); return []
 MASTER = 'Питомец на экране'
 def master(on):
@@ -162,7 +169,7 @@ def part_owner():
             act(); time.sleep(.25)
             if f'вместе с хозяином — {what}' in journal(): break
         ok = f'вместе с хозяином — {what}' in journal(); check(name, ok)
-        for _ in range(8): act(); time.sleep(.25)
+        for _ in range(2 if act is feed else 8): act(); time.sleep(.25)
         shot('70_' + what); say('  место:', pet()); return ok
     r = rec('owner', 100); n = [0]
     # листаем чужую программу: в своей он просто гуляет по полянке
@@ -171,10 +178,16 @@ def part_owner():
     def swipe():
         # листаем мимо питомца: попадёшь по нему — это уже «отодвинули», и он в уголок не пойдёт
         n[0] += 1; p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'input swipe {x} 1500 {x} 900 250' if n[0] % 4 < 2 else f'input swipe {x} 900 {x} 1500 250')
-    busy('scroll', swipe, 'листают — садится в уголок и следит'); p = pet(); check('сидит у нижнего угла', bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020), p)
+    def feed():      # лента: несколько движений подряд, без пауз на команды
+        p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'for i in 1 2; do input swipe {x} 1500 {x} 900 250; sleep 0.5; done; for i in 1 2; do input swipe {x} 900 {x} 1500 250; sleep 0.5; done')
+    busy('scroll', feed, 'листают — садится в уголок и следит'); p = pet(); check('сидит у нижнего угла', bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020), p)
     time.sleep(14); sh('am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact'); time.sleep(5); shot('71_contact')
     for t in ('Cancel', 'CANCEL', 'Skip'): tap_text(t, 0)
-    sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'EditText[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml')); say('  поле:', bool(m))
+    for _ in range(6):
+        m = re.search(r'EditText[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', dump())
+        if m: break
+        time.sleep(2)
+    shot('71_contact'); check('есть куда печатать', bool(m))
     if m: a = list(map(int, m.groups())); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}')
     time.sleep(4); busy('type', lambda: sh('input text a'), 'печатают — подошёл посмотреть', 14); shot('71_peek')
     t = time.time(); sat = lambda: re.search('вместе с хозяином — type(?!, подошёл)', journal())
@@ -298,7 +311,7 @@ def part_alive():
 
 try: globals()['part_' + PART]()
 except Exception as e: check('сценарий прошёл до конца', False, repr(e))
-say('ЖУРНАЛ ПИТОМЦА'); [say('  >', l[6:]) for l in sh('logcat -d -v time -s Pomogayka:I').splitlines()[-60:]]
+say('ЖУРНАЛ ПИТОМЦА'); [say('  >', l) for l in [l[6:] for l in sh('logcat -d -v time -s Pomogayka:I').splitlines() if 'заминка' not in l][-110:]]
 say('  > ввод:', sh('dumpsys input | grep -iE "pomogayka|FocusedWindow" | head -8'))
 c = sh('logcat -d -b crash,main | grep -E "FATAL EXCEPTION|AndroidRuntime|ANR in com.teamcargo" | head -40')
 open('try/logcat.txt', 'w').write(sh('logcat -d | grep -iE "pomogayka|AndroidRuntime" | tail -400'))
