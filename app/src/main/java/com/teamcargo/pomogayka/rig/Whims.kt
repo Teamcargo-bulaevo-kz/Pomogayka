@@ -16,8 +16,12 @@ class Company(private val rnd: Random = Random.Default) {
     private fun span(a: Int, b: Int) = rnd.nextInt(a, b) * 1000L
 
     /** Пора ли подсесть. Новое занятие интересно сразу, а к прежнему возвращается, когда отдохнёт. */
-    fun wants(m: String, now: Long) = m != "" && (now >= rest || m != last && now - ended > 6_000)
+    fun wants(m: String, now: Long) = m != "" && (m == asked && now < askedTill || now >= rest || m != last && now - ended > 6_000)
+    private var asked = ""; private var askedTill = 0L
+    /** Хозяин позвал сам, кнопкой: отдыхать после прошлого занятия не время. */
+    fun ask(m: String, now: Long) { asked = m; askedTill = now + 20_000 }
     fun begin(m: String, now: Long) {
+        if (m == asked) { asked = ""; forced = true }
         if (m != last || now - ended > 180_000) { last = m; visits = 0 }
         style = when { forced -> "with"; m == "call" -> "with"; m == "type" -> if (visits == 0 || rnd.nextFloat() < 0.45f) "peek" else "with"; else -> if (visits > 0 && rnd.nextFloat() < 0.4f) "peek" else "with" }
         forced = false; visits++; began = now

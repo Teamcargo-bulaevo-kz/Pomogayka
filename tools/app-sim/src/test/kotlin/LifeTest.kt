@@ -67,6 +67,11 @@ class ScrollTest : Living() {
 class VideoTest : Living() {
     @Test fun video() = run("смотрит кино", 30f) { p, t -> if (t < 0.06f) p.send(FloatingAssistantService.WATCH) }
     @Test fun ballStays() = run("клубок лежит", 25f) { p, t -> if (t < 0.05f) p.brain!!.giveBall() }
+    /** «Кино вместе» сразу после чтения: зовут — значит, не время отдыхать. */
+    @Test fun calledRightAfterReading() { val p = Phone(); p.send(null); p.live(12f); val c = p.get<com.teamcargo.pomogayka.rig.Company>(p.brain!!, "company"); var tries = 0
+        repeat(40) { if (tries < 6 && p.get<Scene?>(p.brain!!, "scene") == null && !p.brain!!.asleep) { tries++; c.begin("read", p.now); c.end(p.now); val n = p.journal().count { it.endsWith("— video") }
+                p.send(FloatingAssistantService.WATCH); p.live(9f); assertTrue("на кнопку не откликнулся за 9 секунд", p.journal().count { it.endsWith("— video") } > n); p.send(FloatingAssistantService.WATCH) }; p.live(12f) }
+        assertTrue("ни разу не проверили", tries > 2) }
 
 }
 

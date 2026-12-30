@@ -472,6 +472,8 @@ class FoxBrain(
 
     /** Сколько сидеть рядом и когда вернуться. */
     private val company = Company()
+    /** Кнопка «Кино вместе». */
+    fun watchTogether(on: Boolean) { val now = tick(); att.video(on, now); if (on) company.ask("video", now) }
 
     private fun watchOwner(now: Long) {
         if (attending != "" || (scene != null && !sceneAuto) || mode != Mode.AUTO || touching || sleeping || tired || nest != null || view.rigBusy || (now - climbAt < 400 && scene == null) || now < avoidUntil || !view.cartoon) return

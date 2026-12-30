@@ -374,7 +374,7 @@ class FloatingAssistantService : Service() {
             CALL -> brain?.call()
             BASKET -> brain?.toBasket()
             BALL_SWITCH -> if (brain?.ball != null) brain?.takeBall() else brain?.giveBall()
-            WATCH -> { watchTogether = !watchTogether; brain?.att?.video(watchTogether, android.os.SystemClock.uptimeMillis()) }
+            WATCH -> { watchTogether = !watchTogether; brain?.watchTogether(watchTogether) }
             PET -> brain?.petFromButton()
             BALL -> brain?.giveBall()
             BALL_OFF -> brain?.takeBall()
