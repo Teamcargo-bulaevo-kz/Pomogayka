@@ -77,7 +77,7 @@ class AndroidRigCanvas(res: Resources, coatId: String? = null, vectorOnly: Boole
     }
 
     private fun toPath(p: FloatArray, close: Boolean): Path {
-        path.reset()
+        path.rewind()
         var i = 0
         while (i < p.size) {
             if (i == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[i], p[i + 1])
@@ -97,40 +97,51 @@ class AndroidRigCanvas(res: Resources, coatId: String? = null, vectorOnly: Boole
 
     // Тёмная тема (особенно MIUI) сама перекрашивает сплошные светлые заливки в чёрные, а радиальные
     // градиенты не трогает — поэтому даже ровный цвет кладём градиентом из двух одинаковых цветов.
-    private val solids = HashMap<Int, android.graphics.Shader>()
-    private fun solid(argb: Int): android.graphics.Shader {
-        if (solids.size > 256) solids.clear()
-        return solids.getOrPut(argb) { android.graphics.RadialGradient(0f, 0f, 1000f, argb, argb, android.graphics.Shader.TileMode.CLAMP) }
+    // Шейдеров мало: цвет хранится непрозрачным, а прозрачность задаёт кисть — поэтому угасающие тени и искры новых не создают.
+    private val solidKeys = IntArray(256); private val solids = arrayOfNulls<android.graphics.Shader>(256)
+    private fun solid(p: Paint, argb: Int) {
+        val c = argb or (0xFF shl 24); var i = (c * -0x61c88647) ushr 24; var n = 0
+        while (solids[i] != null && solidKeys[i] != c && n < 8) { i = (i + 1) and 255; n++ }
+        if (solids[i] == null || solidKeys[i] != c) { solidKeys[i] = c; solids[i] = android.graphics.RadialGradient(0f, 0f, 1000f, c, c, android.graphics.Shader.TileMode.CLAMP) }
+        val s = solids[i]; if (p.shader !== s) p.shader = s
+        val a = argb ushr 24; if (p.alpha != a) p.alpha = a
     }
     override fun fillPolygon(poly: FloatArray, argb: Int) {
-        grad.shader = solid(argb)
-        canvas?.drawPath(toPath(poly, true), grad)
+        if (argb ushr 24 == 0) return
+        solid(grad, argb); canvas?.drawPath(toPath(poly, true), grad)
     }
 
     private val grad = Paint(Paint.ANTI_ALIAS_FLAG)
     private val union = Path()
-    // свет меха одинаков у многих частей подряд — шейдер переиспользуется
-    private var gKey = FloatArray(4); private var gIn = 0; private var gOut = 0; private var gShader: android.graphics.Shader? = null
+    // за кадр одни и те же светотени нужны по нескольку раз вперемешку — помним последние
+    private class Light(val x: Float, val y: Float, val r: Float, val hold: Float, val inner: Int, val outer: Int, val shader: android.graphics.Shader)
+    private val lights = arrayOfNulls<Light>(24); private var lightAt = 0
+    private fun light(cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int): android.graphics.Shader {
+        for (l in lights) if (l != null && l.x == cx && l.y == cy && l.r == r && l.inner == inner && l.outer == outer && l.hold == hold) return l.shader
+        val s = android.graphics.RadialGradient(cx, cy, r, intArrayOf(inner, outer), floatArrayOf(hold.coerceIn(0f, 0.98f), 1f), android.graphics.Shader.TileMode.CLAMP)
+        lights[lightAt] = Light(cx, cy, r, hold, inner, outer, s); lightAt = (lightAt + 1) % lights.size; return s
+    }
     override fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) {
+        if (outer ushr 24 == 0 && (r <= 0.5f || inner ushr 24 == 0)) return
         union.rewind(); union.fillType = Path.FillType.WINDING
-        for (p in polys) {
-            val n = p.size / 2; val cw = com.teamcargo.pomogayka.rig.clockwise(p)
+        for (q in polys.indices) {
+            val p = polys[q]; val n = p.size / 2; val cw = com.teamcargo.pomogayka.rig.clockwise(p)
             for (k in 0 until n) { val i = if (cw) k else n - 1 - k; if (k == 0) union.moveTo(p[i * 2], p[i * 2 + 1]) else union.lineTo(p[i * 2], p[i * 2 + 1]) }
             union.close()
         }
-        if (r <= 0.5f) grad.shader = solid(outer)
-        else {
-            if (gShader == null || gKey[0] != cx || gKey[1] != cy || gKey[2] != r || gKey[3] != hold || gIn != inner || gOut != outer) {
-                gShader = android.graphics.RadialGradient(cx, cy, r, intArrayOf(inner, outer), floatArrayOf(hold.coerceIn(0f, 0.98f), 1f), android.graphics.Shader.TileMode.CLAMP)
-                gKey[0] = cx; gKey[1] = cy; gKey[2] = r; gKey[3] = hold; gIn = inner; gOut = outer
-            }
-            grad.shader = gShader
-        }
+        if (r <= 0.5f) solid(grad, outer) else { grad.shader = light(cx, cy, r, hold, inner, outer); if (grad.alpha != 255) grad.alpha = 255 }
         canvas?.drawPath(union, grad)
     }
 
     override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) {
-        stroke.shader = solid(argb); stroke.strokeWidth = width
+        if (argb ushr 24 == 0) return
+        solid(stroke, argb); stroke.strokeWidth = width
         canvas?.drawPath(toPath(pts, false), stroke)
+    }
+    override fun strokeLines(lines: List<FloatArray>, width: Float, argb: Int) {
+        if (argb ushr 24 == 0) return
+        union.rewind()
+        for (q in lines.indices) { val p = lines[q]; union.moveTo(p[0], p[1]); var i = 2; while (i < p.size) { union.lineTo(p[i], p[i + 1]); i += 2 } }
+        solid(stroke, argb); stroke.strokeWidth = width; canvas?.drawPath(union, stroke)
     }
 }

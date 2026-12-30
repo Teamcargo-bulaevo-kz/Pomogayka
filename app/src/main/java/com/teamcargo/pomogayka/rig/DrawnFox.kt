@@ -502,8 +502,9 @@ class DrawnFox {
     }
 
     // ------------------------------------------------------------------ отрисовка
-    /** Фигура: 0 — овал (x, y, rx, ry), 1 — капсула (ax, ay, ar, bx, by, br), 2 — многоугольник. */
+    /** Фигура: 0 — овал (x, y, rx, ry), 1 — капсула (ax, ay, ar, bx, by, br), 2 — многоугольник, 3 — хвост одним контуром. */
     private class Shape(val kind: Int, val a: FloatArray)
+    private fun nums(a: Float, b: Float, c: Float, d: Float) = Arena.take(4).also { it[0] = a; it[1] = b; it[2] = c; it[3] = d }
     /**
      * Часть тела. Все части одного меха заливаются общим светом, поэтому на стыках не видно границ;
      * тёмный контур один — вокруг всего силуэта. [crease] — мягкая складка там, где часть лежит поверх тела.
@@ -518,12 +519,13 @@ class DrawnFox {
     }
     // хвост, 4 лапы, тело, грудка, голова
     private val parts = Array(8) { Part() }
+    private val tailX = FloatArray(24); private val tailY = FloatArray(24); private val tailR = FloatArray(24)
     private val T = 0; private val BODY = 5; private val BIB = 6; private val HEAD = 7
     /** Порядок рисования помнится между кадрами: части меняются местами, только когда одна явно ближе. */
     private val order = IntArray(8) { it }
 
-    private fun oval(x: Float, y: Float, rx: Float, ry: Float = rx) = Shape(0, floatArrayOf(x, y, rx, ry))
-    private fun limb(ax: Float, ay: Float, ar: Float, bx: Float, by: Float, br: Float) = Shape(1, floatArrayOf(ax, ay, ar, bx, by, br))
+    private fun oval(x: Float, y: Float, rx: Float, ry: Float = rx) = Shape(0, nums(x, y, rx, ry))
+    private fun limb(ax: Float, ay: Float, ar: Float, bx: Float, by: Float, br: Float) = Shape(1, Arena.take(6).also { it[0] = ax; it[1] = ay; it[2] = ar; it[3] = bx; it[4] = by; it[5] = br })
 
     // общий свет: сверху слева, привязан к голове
     private var lightX = 0f; private var lightY = 0f; private var lightR = 1f
@@ -539,6 +541,7 @@ class DrawnFox {
         c.fillShapes(listOf(poly), x, y, r, hold, argb, argb and 0xFFFFFF)
 
     fun draw(c0: RigCanvas, alpha: Float = 1f) {
+        Arena.frame()
         val aw = awayS.value.coerceIn(0f, 1f); if (aw > 0.985f) return
         val c = if (aw > 0.005f) outer.set(c0, 200f, 392f, 1f - aw, 1f - aw, 0f, 0f) else c0
         val b = basketS.value
@@ -688,7 +691,7 @@ class DrawnFox {
         // --- хвост: цепочка позвонков постоянной длины; направление задаёт поза, волна бежит от корня к кончику
         val tail = parts[T]
         val tailN = 24
-        val tcx = FloatArray(tailN); val tcy = FloatArray(tailN); val tcr = FloatArray(tailN)
+        val tcx = tailX; val tcy = tailY; val tcr = tailR
         var tailDepth = 0f
         val tailL = if (cat) 100f else if (dog) 56f else 98f
         val rad0 = PI.toFloat() / 180f
@@ -711,9 +714,9 @@ class DrawnFox {
             ty0 = min(ty0, -r * 0.92f)                         // лежит на земле, а не проваливается
             proj(tx0, ty0, tz0)
             tcx[i] = sx; tcy[i] = sy; tcr[i] = r
-            tail.fur += oval(sx, sy, r)
             tailDepth += sd / tailN
         }
+        tail.fur += Shape(3, tcx)
         tail.depth = tailDepth + 45f * crl      // во сне укрывается хвостом
         tail.crease = ((tail.depth - bd) / 14f).coerceIn(0f, 1f)
         tail.paint = if (cat) { cc ->   // полосатый хвост с тёмным кончиком
@@ -722,7 +725,7 @@ class DrawnFox {
         } else { cc ->
             val m = (tailN * 0.8f).toInt(); val from = (tailN * (if (dog) 0.62f else 0.45f)).toInt()
             val r = max(sqrt((tcx[m] - tcx[from]) * (tcx[m] - tcx[from]) + (tcy[m] - tcy[from]) * (tcy[m] - tcy[from])), 24f) + 4f
-            val white = (from until tailN).map { ellipse(tcx[it], tcy[it], tcr[it] + 0.2f, tcr[it] + 0.2f, 32) }
+            val white = listOf(chainOf(tcx, tcy, tcr, from, tailN - 1, 0.2f))
             cc.fillShapes(white, tcx[m], tcy[m], r, 0.62f, mix(pal.cream, 0xFFFFFF, 0.4f), pal.cream and 0xFFFFFF)
         }
 
@@ -878,9 +881,9 @@ class DrawnFox {
         /** Овальное пятно на голове: при повороте само меняет форму. [top] — выше этого угла срезано (веко). */
         var lidDroop = 0f
         fun patch(yaw: Float, pit: Float, rx: Float, ry: Float, top: Float = -90f, n: Int = 26): FloatArray? {
-            val out = FloatArray(n * 2); var seen = false
-            for (k in 0 until n) { val t = 2f * P2 * k / n
-                if (onHead(yaw + rx * cos(t), max(top + (if (top > -89f) 5f * cos(t) * cos(t) + lidDroop * cos(t) else 0f), pit + ry * sin(t))) > 0f) seen = true
+            val out = Arena.take(n * 2); var seen = false; val u = circle(n)
+            for (k in 0 until n) { val ct = u[k * 2]
+                if (onHead(yaw + rx * ct, max(top + (if (top > -89f) 5f * ct * ct + lidDroop * ct else 0f), pit + ry * u[k * 2 + 1])) > 0f) seen = true
                 out[k * 2] = sx; out[k * 2 + 1] = sy }
             return if (seen) out else null
         }
@@ -1045,7 +1048,7 @@ class DrawnFox {
                 val scr = if (q * -hs >= 0f) 1f else -1f        // с какой стороны экрана глаз
                 val ew = ew0 * (0.35f + 0.65f * vis); val eh = eh0 * wide
                 fun line(y0: Float, bend: Float, w: Float, k: Float = 1f, slope: Float = 0f): FloatArray {
-                    val m = 11; val o = FloatArray(m * 2)
+                    val m = 11; val o = Arena.take(m * 2)
                     for (i in 0 until m) { val u = -1f + 2f * i / (m - 1); onHead(eyw + u * w, y0 + bend * (1f - u * u) * k + slope * u); o[i * 2] = sx; o[i * 2 + 1] = sy }
                     return o
                 }
@@ -1110,7 +1113,7 @@ class DrawnFox {
         // шея: ось от груди к голове; шарфик — кольцо вокруг неё
         val nq = pose(0.34f, 0.30f, 0.36f); val nx0 = lerp(chest.x, headC.x, nq); val ny0 = lerp(chest.y, headC.y, nq); val nz0 = lerp(chest.z, headC.z, nq)
         fun neckwear() { if (wear.neck != "" && slp < 0.5f && hg < 0.5f) neckwear(c, wear.neck, nx0, ny0, nz0, headC.x - chest.x, headC.y - chest.y, chR * (if (cat) 0.92f else 0.90f), 1f - 0.5f * lieV, wv) }
-        fun cover() { val k = blanketS.value; if (k > 0.03f) { val l = (body.fur + parts[3].fur + parts[4].fur + parts[3].soft + parts[4].soft + body.fur.take(1)).map { poly(it, 0f) }; Things.blanket(c, hull(*l.toTypedArray()), k.coerceIn(0f, 1f)) } }
+        fun cover() { val k = blanketS.value; if (k > 0.03f) { val l = (body.fur + parts[3].fur + parts[4].fur + parts[3].soft + parts[4].soft + body.fur.take(1)).map { poly(it, 0f) }; Things.blanket(c, hull(l), k.coerceIn(0f, 1f)) } }
         var headDone = false
         for (i in order) {
             val q = parts[i]
@@ -1259,7 +1262,7 @@ class DrawnFox {
     /** Шарфик или бантик: кольцо поперёк шеи, концы свисают на грудь. */
     private fun neckwear(c: RigCanvas, what: String, x: Float, y: Float, z: Float, ax: Float, ay: Float, r: Float, ends: Float, wv: Float) {
         val l = sqrt(ax * ax + ay * ay).coerceAtLeast(1f); val ux = ax / l; val uy = ay / l; val n = 26; val fat = Build.of(pet, grow).barrel      // тело с боков шире — и шарф тоже
-        fun ring(h: Float, r1: Float) = FloatArray(n * 2).also { o -> for (i in 0 until n) { val t = i * 2f * PI.toFloat() / n; val q = cos(t) * r1; proj(x + ux * h - uy * q, y + uy * h + ux * q, z + sin(t) * (r1 + fat)); o[i * 2] = sx; o[i * 2 + 1] = sy } }
+        fun ring(h: Float, r1: Float) = Arena.take(n * 2).also { o -> for (i in 0 until n) { val t = i * 2f * PI.toFloat() / n; val q = cos(t) * r1; proj(x + ux * h - uy * q, y + uy * h + ux * q, z + sin(t) * (r1 + fat)); o[i * 2] = sx; o[i * 2 + 1] = sy } }
         // передняя точка кольца: со стороны груди
         val sg = if (-uy >= 0f) 1f else -1f
         proj(x - uy * sg * (r + 5f) , y + ux * sg * (r + 5f) + 5f, z); val fx = sx; val fy = sy; val fd = sd; proj(x, y, z); val seen = smooth((fd - sd) / 14f + 0.35f)
@@ -1268,7 +1271,7 @@ class DrawnFox {
             for (g in floatArrayOf(3f, 0f)) for (q in -1..1 step 2) c.fillPolygon(floatArrayOf(fx, fy - 4f - g * 0.4f, fx + q * (w + g), fy - 12f - g, fx + q * (w + 4f + g), fy, fx + q * (w + g), fy + 12f + g, fx, fy + 4f + g * 0.4f), withAlpha(if (g > 0f) 0x7A1F36 else if (q < 0) 0xF0506E else 0xE23F60, seen))
             c.fillPolygon(ellipse(fx, fy, 7.4f, 7.8f, 18), withAlpha(0x7A1F36, seen)); c.fillPolygon(ellipse(fx, fy, 4.8f, 5.2f, 18), withAlpha(0xFF8096, seen)); return
         }
-        val band = hull(ring(-11f, r + 6f), ring(9f, r + 2f)); val ink = 0xFF7A1F26.toInt(); val red = 0xFFE5484D.toInt()
+        val band = hull(listOf(ring(-11f, r + 6f), ring(9f, r + 2f))); val ink = 0xFF7A1F26.toInt(); val red = 0xFFE5484D.toInt()
         if (seen > 0.05f) for (q in 0..1) {      // концы: качаются на ходу
             val sw = (4f * sin(time * 2.1f + q) + 10f * wv * sin(time * 9f + q * 0.7f)); val x0 = fx + (if (q == 0) -5f else 7f); val y0 = fy + 2f; val x1 = x0 + (if (q == 0) -9f else 6f) + sw; val y1 = y0 + (34f - q * 7f) * ends
             c.fillShapes(listOf(capsule(x0, y0, 9f + LW, x1, y1, 8f + LW)), 0f, 0f, 0f, 0f, 0, withAlpha(ink, seen)); c.fillShapes(listOf(capsule(x0, y0, 9f, x1, y1, 8f)), 0f, 0f, 0f, 0f, 0, withAlpha(red, seen))
@@ -1295,6 +1298,7 @@ class DrawnFox {
     private fun poly(s: Shape, w: Float): FloatArray = when (s.kind) {
         0 -> ellipse(s.a[0], s.a[1], s.a[2] + w, s.a[3] + w, 32)
         1 -> capsule(s.a[0], s.a[1], s.a[2] + w, s.a[3], s.a[4], s.a[5] + w)
+        3 -> chainOf(tailX, tailY, tailR, 0, tailX.size - 1, w)
         else -> if (w == 0f) s.a else grow(s.a, w)
     }
     private fun center(p: FloatArray): FloatArray {
@@ -1302,13 +1306,13 @@ class DrawnFox {
         for (i in 0 until n) { x += p[i * 2]; y += p[i * 2 + 1] }
         return floatArrayOf(x / n, y / n)
     }
-    private fun scale(p: FloatArray, cx: Float, cy: Float, k: Float) = FloatArray(p.size) { if (it % 2 == 0) cx + (p[it] - cx) * k else cy + (p[it] - cy) * k }
+    private fun scale(p: FloatArray, cx: Float, cy: Float, k: Float): FloatArray { val o = Arena.take(p.size); var i = 0; while (i < o.size) { o[i] = cx + (p[i] - cx) * k; o[i + 1] = cy + (p[i + 1] - cy) * k; i += 2 }; return o }
     /** Скруглить углы (срезание углов). */
     private fun round(p0: FloatArray, times: Int = 2): FloatArray {
         var p = p0
         repeat(times) {
-            val n = p.size / 2; val o = FloatArray(n * 4)
-            for (i in 0 until n) { val j = (i + 1) % n
+            val n = p.size / 2; val o = Arena.take(n * 4)
+            for (i in 0 until n) { val j = if (i + 1 == n) 0 else i + 1
                 o[i * 4] = p[i * 2] * 0.75f + p[j * 2] * 0.25f; o[i * 4 + 1] = p[i * 2 + 1] * 0.75f + p[j * 2 + 1] * 0.25f
                 o[i * 4 + 2] = p[i * 2] * 0.25f + p[j * 2] * 0.75f; o[i * 4 + 3] = p[i * 2 + 1] * 0.25f + p[j * 2 + 1] * 0.75f }
             p = o
@@ -1329,30 +1333,16 @@ class DrawnFox {
         return ikOut
     }
 
-    private fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, n: Int): FloatArray {
-        val out = FloatArray(n * 2)
-        for (i in 0 until n) { val t = 2f * PI.toFloat() * i / n; out[i * 2] = cx + rx * cos(t); out[i * 2 + 1] = cy + ry * sin(t) }
-        return out
-    }
-
-    private fun capsule(ax: Float, ay: Float, ar: Float, bx: Float, by: Float, br: Float): FloatArray {
-        // общая касательная двух разных кругов: без неё край срезан углом, а если малый круг внутри большого — форма скачет
-        val a = atan2(by - ay, bx - ax); val d = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
-        val f = if (d < 0.01f) (if (ar >= br) 0f else PI.toFloat()) else kotlin.math.acos(((ar - br) / d).coerceIn(-1f, 1f))
-        val n = 14
-        val out = FloatArray((n + 1) * 4)
-        var k = 0
-        for (i in 0..n) { val t = a + f + 2f * (PI.toFloat() - f) * i / n; out[k++] = ax + cos(t) * ar; out[k++] = ay + sin(t) * ar }
-        for (i in 0..n) { val t = a - f + 2f * f * i / n; out[k++] = bx + cos(t) * br; out[k++] = by + sin(t) * br }
-        return out
-    }
+    private fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, n: Int) = ovalOf(cx, cy, rx, ry, n)
+    private fun capsule(ax: Float, ay: Float, ar: Float, bx: Float, by: Float, br: Float) = capsuleOf(ax, ay, ar, bx, by, br)
 
     /** Треугольник с выпуклыми сторонами (мягкое ухо). */
     private fun bulge(p: FloatArray, k: Float): FloatArray {
         val n = p.size / 2
         val seg = 6
-        val out = FloatArray(n * seg * 2)
-        val cx = (0 until n).map { p[it * 2] }.average().toFloat(); val cy = (0 until n).map { p[it * 2 + 1] }.average().toFloat()
+        val out = Arena.take(n * seg * 2)
+        var ax0 = 0.0; var ay0 = 0.0; for (i in 0 until n) { ax0 += p[i * 2]; ay0 += p[i * 2 + 1] }
+        val cx = (ax0 / n).toFloat(); val cy = (ay0 / n).toFloat()
         var o = 0
         for (i in 0 until n) {
             val ax = p[i * 2]; val ay = p[i * 2 + 1]; val bx = p[(i + 1) % n * 2]; val by = p[(i + 1) % n * 2 + 1]
@@ -1373,9 +1363,9 @@ class DrawnFox {
         var area = 0f
         for (i in 0 until n) { val j = (i + 1) % n; area += p[i * 2] * p[j * 2 + 1] - p[j * 2] * p[i * 2 + 1] }
         val sg = if (area >= 0f) 1f else -1f
-        val out = FloatArray(p.size)
+        val out = Arena.take(p.size)
         for (i in 0 until n) {
-            val a = (i + n - 1) % n; val b = (i + 1) % n
+            val a = if (i == 0) n - 1 else i - 1; val b = if (i + 1 == n) 0 else i + 1
             var ax = p[i * 2] - p[a * 2]; var ay = p[i * 2 + 1] - p[a * 2 + 1]; var bx = p[b * 2] - p[i * 2]; var by = p[b * 2 + 1] - p[i * 2 + 1]
             val la = sqrt(ax * ax + ay * ay).coerceAtLeast(1e-4f); val lb = sqrt(bx * bx + by * by).coerceAtLeast(1e-4f)
             ax /= la; ay /= la; bx /= lb; by /= lb
@@ -1393,7 +1383,7 @@ class DrawnFox {
     }
 
     private fun heart(x: Float, y: Float, s: Float): FloatArray {
-        val n = 24; val p = FloatArray(n * 2)
+        val n = 24; val p = Arena.take(n * 2)
         for (k in 0 until n) { val t = k * 2f * PI.toFloat() / n; val st = sin(t)
             p[k * 2] = x + s * 0.062f * 16f * st * st * st
             p[k * 2 + 1] = y - s * 0.062f * (13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t)) }

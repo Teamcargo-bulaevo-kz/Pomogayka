@@ -6,4 +6,4 @@ plugins {
 }
 repositories { mavenCentral() }
 sourceSets["main"].kotlin.srcDirs("src/main/kotlin", "../../app/src/main/java/com/teamcargo/pomogayka/rig")
-application { mainClass.set("PreviewKt") }
+application { mainClass.set("PreviewKt"); applicationDefaultJvmArgs = listOf("--add-opens=java.base/java.lang=ALL-UNNAMED") }

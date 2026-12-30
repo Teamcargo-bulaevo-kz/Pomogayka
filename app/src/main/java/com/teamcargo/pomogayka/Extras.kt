@@ -35,11 +35,14 @@ class Speaker(ctx: Context) {
     private val thread = HandlerThread("pet-voice").also { it.start() }
     private val h = Handler(thread.looper)
     private var alive = 0      // только из своего потока
+    /** Спрашивает у системы — не звать с главного потока. */
     val silent get() = am.ringerMode != AudioManager.RINGER_MODE_NORMAL
 
-    fun play(pcm: ShortArray, volume: Float) {
+    /** [sound] считается тоже здесь, в своём потоке: на это уходят десятки миллисекунд, рисование ждать не должно. */
+    fun play(sound: () -> ShortArray, volume: Float) {
         h.post {
-            if (alive >= 5 || pcm.isEmpty()) return@post
+            if (alive >= 5) return@post
+            val pcm = sound(); if (pcm.isEmpty()) return@post
             try {
                 val t = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -63,7 +66,7 @@ class BuddyWindow(ctx: Context, private val wm: WindowManager, pet: String, coat
     val buddy = Buddy(pet, coat, startX, startY, w.toFloat(), area)
     private val dm = ctx.resources.displayMetrics
     private val rc = AndroidRigCanvas(ctx.resources, null, true)
-    private var shiftX = 0f; private var shiftY = 0f; private var lastNs = 0L; private var ticking = false; private var frameNo = 0
+    private var shiftX = 0f; private var shiftY = 0f; private var lastNs = 0L; private var ticking = false
     private val view = object : View(ctx) {
         override fun onDraw(c: Canvas) {
             val u = w / 400f * DrawnFox.SCALE
@@ -83,7 +86,7 @@ class BuddyWindow(ctx: Context, private val wm: WindowManager, pet: String, coat
         if (e.actionMasked == MotionEvent.ACTION_DOWN) { val at = IntArray(2); view.getLocationOnScreen(at); other = hand(e, hypot(e.rawX - at[0] - w / 2f - shiftX, e.rawY - at[1] - foot - shiftY + w * 0.36f)) }
         other?.let { it(e); return true }
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { touching = true; carrying = false; path = 0f; downT = e.eventTime; downX = e.rawX; downY = e.rawY; fx = downX; fy = downY }
+            MotionEvent.ACTION_DOWN -> { if (ticking) Tempo.wake(this); touching = true; carrying = false; path = 0f; downT = e.eventTime; downX = e.rawX; downY = e.rawY; fx = downX; fy = downY }
             MotionEvent.ACTION_MOVE -> { path += hypot(e.rawX - fx, e.rawY - fy); fx = e.rawX; fy = e.rawY
                 if (carrying) buddy.drag(fx, fy + w * 0.66f)
                 else if (path > w * 0.5f && hypot(fx - downX, fy - downY) < path * 0.6f) { path = 0f; buddy.stroke() }      // водят туда-сюда — гладят
@@ -118,11 +121,12 @@ class BuddyWindow(ctx: Context, private val wm: WindowManager, pet: String, coat
 
     override fun doFrame(ns: Long) {
         if (!ticking) return
+        if (!Tempo.due(ns, lastNs, gap())) { Choreographer.getInstance().postFrameCallback(this); return }
         val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1e9f).coerceIn(0f, 0.1f); lastNs = ns
         if (touching && !carrying && android.os.SystemClock.uptimeMillis() - downT > 450 && path < slop) take()
         look(buddy); buddy.update(dt); onFrame(dt, buddy.rig); place()
-        frameNo++; val calm = !buddy.rig.lively && buddy.rig.speed < 1f && !carrying
-        if (!calm || frameNo % 2 == 0) view.invalidate()
-        Choreographer.getInstance().postFrameCallback(this)
+        view.invalidate()
+        if (ticking) Tempo.next(this, gap())
     }
+    private fun gap() = if (buddy.rig.lively || buddy.rig.speed >= 1f || touching) Tempo.moving else if (buddy.rig.sleep > 0.5f) Tempo.NAP else Tempo.CALM
 }

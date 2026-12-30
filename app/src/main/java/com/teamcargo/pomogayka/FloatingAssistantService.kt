@@ -142,7 +142,7 @@ class FloatingAssistantService : Service() {
         bubble?.let { life.dress(it.art, now, reading = it.prop == "book") }
         friend?.let { f -> f.buddy.rig.grow = 1f; if (opt.on(Feature.OUTFIT)) f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit(neck = if (opt.neck == "bow") "scarf" else "bow") else f.buddy.rig.wear = com.teamcargo.pomogayka.rig.Outfit() }
         if (ticks++ % 600 == 0 && opt.on(Feature.DEVICE)) measureAir()
-        val quiet = b.att.quiet(android.os.SystemClock.uptimeMillis()) || !screenOn || speaker?.silent == true
+        val quiet = b.att.quiet(android.os.SystemClock.uptimeMillis()) || !screenOn || silent
         voice?.hush = quiet; friendVoice?.hush = quiet
     }
 
@@ -294,30 +294,44 @@ class FloatingAssistantService : Service() {
     private var watchTogether = false
 
     private var heard = ""
+    private var silent = false
+    /** Вопросы к системе (что играет, включён ли звук) занимают миллисекунды и иногда ждут других программ — задаём их в стороне, чтобы не дёргалась картинка. */
+    private val ears = lazy { android.os.HandlerThread("pet-ears").also { it.start() } }
+    private val earsHandler by lazy { Handler(ears.value.looper) }
+    @Volatile private var listening = false
     /**
      * Что слышно: звонок, видео или музыка. Телефон сообщает, какого рода звук играет; если программа этого не указала,
      * подсказывают поворот экрана и род открытой программы. Сам звук не записывается.
      */
     private fun hear() {
-        val b = brain ?: return; val now = android.os.SystemClock.uptimeMillis(); val app = b.att.app
-        var call = false; var video = false; var music = false; var what = ""
-        try {
-            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-            call = am.mode == android.media.AudioManager.MODE_IN_CALL || am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
-            val wide = resources.displayMetrics.let { it.widthPixels > it.heightPixels }; val watching = wide || app == "video" || app == "social"
-            if (am.isMusicActive) for (c in am.activePlaybackConfigurations) {
-                val u = c.audioAttributes.usage; val t = c.audioAttributes.contentType; what += "$u/$t "
-                if (u != android.media.AudioAttributes.USAGE_MEDIA && u != android.media.AudioAttributes.USAGE_UNKNOWN) continue
-                when (t) {
-                    android.media.AudioAttributes.CONTENT_TYPE_MOVIE -> video = true
-                    android.media.AudioAttributes.CONTENT_TYPE_MUSIC -> if (watching) video = true else music = true
-                    // род звука не указан: верим, только если открыто то, где смотрят или слушают
-                    android.media.AudioAttributes.CONTENT_TYPE_UNKNOWN -> if (watching) video = true else if (app == "audio") music = true else if (u == android.media.AudioAttributes.USAGE_MEDIA && !ScreenLinesService.enabled) video = true
-                    else -> {}
+        val app = brain?.att?.app ?: return; if (listening) return; listening = true
+        val wide = resources.displayMetrics.let { it.widthPixels > it.heightPixels }; val mute = speaker
+        earsHandler.post {
+            var call = false; var video = false; var music = false; var what = ""; var quiet = false
+            try {
+                quiet = mute?.silent == true
+                val watching = wide || app == "video" || app == "social"
+                val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                call = am.mode == android.media.AudioManager.MODE_IN_CALL || am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+                if (am.isMusicActive) for (c in am.activePlaybackConfigurations) {
+                    val u = c.audioAttributes.usage; val t = c.audioAttributes.contentType; what += "$u/$t "
+                    if (u != android.media.AudioAttributes.USAGE_MEDIA && u != android.media.AudioAttributes.USAGE_UNKNOWN) continue
+                    when (t) {
+                        android.media.AudioAttributes.CONTENT_TYPE_MOVIE -> video = true
+                        android.media.AudioAttributes.CONTENT_TYPE_MUSIC -> if (watching) video = true else music = true
+                        // род звука не указан: верим, только если открыто то, где смотрят или слушают
+                        android.media.AudioAttributes.CONTENT_TYPE_UNKNOWN -> if (watching) video = true else if (app == "audio") music = true else if (u == android.media.AudioAttributes.USAGE_MEDIA && !ScreenLinesService.enabled) video = true
+                        else -> {}
+                    }
                 }
-            }
-        } catch (_: Exception) {}
-        if (app == "game") { video = false; music = false }
+            } catch (_: Exception) {}
+            if (app == "game") { video = false; music = false }
+            listening = false
+            handler.post { heardThat(what, call, video, music, app); silent = quiet }
+        }
+    }
+    private fun heardThat(what: String, call: Boolean, video: Boolean, music: Boolean, app: String) {
+        val b = brain ?: return; val now = android.os.SystemClock.uptimeMillis()
         val sum = "$what${if (call) "звонок " else ""}${if (video) "видео " else ""}${if (music) "музыка" else ""}".trim()
         if (sum != heard) { heard = sum; android.util.Log.i("Pomogayka", "слышно: ${sum.ifEmpty { "тихо" }}, программа: ${app.ifEmpty { "обычная" }}") }
         b.att.call(call, now); b.att.video(watchTogether || video, now); b.att.music(music && !video, now)
@@ -684,6 +698,7 @@ class FloatingAssistantService : Service() {
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         friend?.remove(); friend = null; voice = null; friendVoice = null; speaker?.stop(); speaker = null
         ScreenLinesService.onApp = null; ScreenLinesService.onClick = null; ScreenLinesService.onKey = null; ScreenLinesService.onScroll = null
+        if (ears.isInitialized()) ears.value.quitSafely()
         basket?.remove(); basket = null
         brain?.ball?.remove()
         handler.removeCallbacks(timerTask)

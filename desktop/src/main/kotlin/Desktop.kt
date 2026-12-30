@@ -28,12 +28,37 @@ var mouseAt: () -> Point? = { MouseInfo.getPointerInfo()?.location }
 var LOG = false      // --log: печатать, чем занят
 val prefs: Preferences = Preferences.userRoot().node("pomogayka")
 
+private var boundsNow: Rectangle? = null; private var boundsAt = 0L
+/** Где можно гулять. Спрашивать у системы десятки раз за кадр дорого, а меняется это редко — раз в секунду хватает. */
 fun screenBounds(): Rectangle {
+    boundsNow?.let { if (System.nanoTime() - boundsAt < 1_000_000_000L) return it }
+    return askBounds().also { boundsNow = it; boundsAt = System.nanoTime() }
+}
+private fun askBounds(): Rectangle {
     val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
     // рабочая область основного экрана (без панели задач) + все остальные экраны
     var r = ge.maximumWindowBounds
     for (d in ge.screenDevices) if (d != ge.defaultScreenDevice) r = r.union(d.defaultConfiguration.bounds)
     return r
+}
+
+/** Сдвинуть окно, только если место правда другое. */
+fun Window.moveTo(nx: Int, ny: Int) { if (x != nx || y != ny) setLocation(nx, ny) }
+
+/**
+ * Точные часы. Windows будит программы раз в 15,6 мс, и таймер на 16 мс срабатывает то вовремя, то через 31 — питомец идёт рывками.
+ * Пока какой-то поток Java спит «некруглое» время, Windows держит точность в 1 мс. Питомец спит или убран — точность не нужна.
+ */
+object FineClock {
+    @Volatile var on = true
+    private val thread by lazy { Thread { while (true) try { Thread.sleep(if (on) 1003L else 1000L) } catch (_: InterruptedException) {} }.apply { isDaemon = true; name = "fine-clock"; start() } }
+    fun start() { if (System.getProperty("os.name").startsWith("Windows")) thread }
+}
+/** Сколько раз в секунду на самом деле срабатывает таймер кадров — без точных часов и с ними. */
+fun paceTest() {
+    fun run(name: String) { val gaps = ArrayList<Long>(); var last = 0L; val t = Timer(16) { val n = System.nanoTime(); if (last != 0L) gaps += n - last; last = n }; t.start(); Thread.sleep(4_000); t.stop(); Thread.sleep(200)
+        val g = gaps.sorted(); println("%s: %.0f кадров в секунду, обычный промежуток %.1f мс, дольше 25 мс — %d%%".format(name, 1e9 * g.size / g.sum(), g[g.size / 2] / 1e6, 100 * g.count { it > 25_000_000 } / g.size)) }
+    run("как было"); FineClock.start(); Thread.sleep(1_100); run("точные часы")
 }
 
 fun transparentWindow(w: Int, h: Int): JWindow = JWindow().apply {
@@ -53,7 +78,7 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) : Toy {
     var vx = 0f; var vy = 0f
     var squash = 0f
     private val art = YarnArt()
-    private val canvas = VectorCanvas()
+    private val sheet = Sheet(); private val beat = Beat()
     override var held = false
     override var gone = false; private set
     /** Когда бросили мышкой — «принеси». */
@@ -71,11 +96,8 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) : Toy {
     val win = transparentWindow(size, size)
     private val panel = object : JPanel() {
         init { isOpaque = false }
-        override fun paintComponent(g0: Graphics) {
-            val g = g0 as Graphics2D
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-            g.scale(this@Ball.size / 100.0, this@Ball.size / 100.0)
-            canvas.g = g; art.draw(canvas, squash)
+        override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
+            g.scale(this@Ball.size / 100.0, this@Ball.size / 100.0); art.draw(sheet.canvas, squash)
         }
     }
     init {
@@ -126,28 +148,25 @@ class Ball(startX: Float, startY: Float, private val onGone: () -> Unit) : Toy {
         }
         if (held || inTeeth) art.roll(0f, 0f, dt) else art.roll(vx * dt / (size * 0.38f), vy * dt / (size * 0.38f), dt)
         squash *= exp(-10f * dt)
-        panel.repaint()
+        if (beat.due(if (held || inTeeth || vx != 0f || vy != 0f || squash > 0.02f) 0 else 90)) panel.repaint()
     }
-    private fun place() { win.setLocation(x.roundToInt(), y.roundToInt()) }
+    private fun place() { win.moveTo(x.roundToInt(), y.roundToInt()) }
 }
 
 // =====================================================================
 // Корзинка: появляется, когда питомца взяли; отпусти над ней — он уснёт и пропадёт
 // =====================================================================
 class BasketBox {
-    private val canvas = VectorCanvas()
+    private val sheet = Sheet()
     var x = 0f; var y = 0f            // точка на земле под серединой
     var hot = false
     private var k = 0f; private var v = 0f; private var h = 0f; private var t = 0f; private var want = 0f
-    val shown get() = want > 0f
+    val shown get() = want > 0f; private var rested = false
     private val win = transparentWindow(W, H)
     private val panel = object : JPanel() {
         init { isOpaque = false }
-        override fun paintComponent(g0: Graphics) {
-            val g = g0 as Graphics2D
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-            g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0)
-            canvas.g = g; Basket.empty(canvas, k, h, t)
+        override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
+            g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); Basket.empty(sheet.canvas, k, h, t)
         }
     }
     init { win.contentPane = panel }
@@ -157,9 +176,11 @@ class BasketBox {
     fun update(dt: Float, above: JWindow) {
         t += dt; v += ((want - k) * 260f - v * 19f) * dt; k = max(0f, k + v * dt); h += ((if (hot) 1f else 0f) - h) * min(1f, dt * 12f)
         val see = want > 0f || k > 0.03f
-        if (see) win.setLocation((x - W / 2f).roundToInt(), (y - GROUND).roundToInt())
+        if (see) win.moveTo((x - W / 2f).roundToInt(), (y - GROUND).roundToInt())
         if (see != win.isVisible) { win.isVisible = see; if (see) above.toFront() }
-        if (see) panel.repaint()
+        // встала и никого не ждёт — больше не перерисовываем
+        val still = want == 1f && !hot && h < 0.01f && abs(k - 1f) < 0.002f && abs(v) < 0.02f
+        if (see && !(still && rested)) panel.repaint(); rested = still && see
     }
     val bounds: Rectangle? get() = if (win.isVisible) win.bounds else null
 }
@@ -206,7 +227,7 @@ object ScreenLines {
 // Лисёнок
 // =====================================================================
 class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory(opt.store)) {
-    private val canvas = VectorCanvas()
+    private val sheet = Sheet()
     private val rig = DrawnFox().apply { val p = prefs.get("pet", "fox"); setPet(p, prefs.get(Coat.key(p), null)) }
     val pet get() = rig.pet
     val win = transparentWindow(W, H)
@@ -218,6 +239,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
     private var goalX = 0f; private var goalY = 0f; private var goalSpeed = 0f   // куда идёт (0 — стоит)
     private var stillFor = 9f                     // сколько секунд не идёт
     private var sleeping = false
+    val asleep get() = sleeping
     private var lastMouse = mouseAt() ?: Point()
     private var lastMouseMove = nowMs()
     private var lastAction = nowMs()
@@ -252,7 +274,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
 
     private val panel = object : JPanel() {
         init { isOpaque = false }
-        override fun paintComponent(g0: Graphics) { drawFox(g0 as Graphics2D) }
+        override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { drawFox(it) }
     }
 
     private val hand: MouseAdapter by lazy { object : MouseAdapter() {
@@ -741,11 +763,11 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
             rig.heading = 90f; rig.wag = 0.6f; rig.wagHz = 1.2f; rig.shadow = 1f
             rig.lookTarget = if (s?.toUser == true) floatArrayOf(200f, 190f) else floatArrayOf(200f + (mouse.x - fx) / S, 392f + (mouse.y - fy) / S)
             if (crouchRelease >= 0f) { crouchRelease -= dt; if (crouchRelease < 0f) rig.crouch = 0f }
-            live(dt); place(); panel.repaint(); return }
+            live(dt); place(); show(); return }
         pending?.let { if (now >= pendingAt) { pending = null; play(it, pendingAuto) } }
         pollOwner(now)
         rig.phones = att.musicOn(now) && !sleeping
-        scene?.let { s -> updateScene(s, dt, mouse, moved); if (scene != null) { roll *= exp(-11f * dt); live(dt); place(); panel.repaint(); return } }
+        scene?.let { s -> updateScene(s, dt, mouse, moved); if (scene != null) { roll *= exp(-11f * dt); live(dt); place(); show(); return } }
 
         goalSpeed = 0f
         if (carried) updateCarry(mouse, dt)
@@ -790,8 +812,16 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         rig.groove = if (rig.phones && rig.sit > 0f && act != "own-type" && act != "own-game") 1f else 0f
         live(dt)
         place()
-        panel.repaint()
+        show()
     }
+    private val beat = Beat(); private var stirred = 0L
+    /** Спокойно сидит — 30 кадров в секунду, спит — 15: глаз разницы не видит, а компьютеру легче. Любое движение — снова 60. */
+    private fun show() {
+        val now = nowMs(); val s = scene
+        if (rig.lively || rig.speed > 1f || carried || climber != null || rig.purr > 0f || rig.hand > 0f || rig.fly != null || rig.lift > 0f || abs(roll) >= 0.5f || (s != null && !s.asleep) || lastX != win.x || lastY != win.y) { stirred = now; lastX = win.x; lastY = win.y }
+        if (beat.due(if (now - stirred < 700) 0 else if (rig.sleep > 0.5f) 60 else 28)) panel.repaint()
+    }
+    private var lastX = 0; private var lastY = 0
 
     /** Шагает к цели с разгоном и торможением; тело разворачивается по ходу — боком, к зрителю или спиной. */
     private fun walk(dt: Float) {
@@ -923,17 +953,13 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         // земля под лапами: точка (200, 392) рига совпадает с (fx, fy)
         // повёрнутое тело вращается вокруг середины, а лапы остаются на месте — окно сдвигается
         val a = roll * PI.toFloat() / 180f
-        win.setLocation((fx - W / 2f + BODY * sin(a)).roundToInt(), (fy - GROUND + BODY * (1f - cos(a))).roundToInt())
+        win.moveTo((fx - W / 2f + BODY * sin(a)).roundToInt(), (fy - GROUND + BODY * (1f - cos(a))).roundToInt())
     }
 
     private fun drawFox(g: Graphics2D) {
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
         if (roll != 0f) g.rotate(Math.toRadians(roll.toDouble()), W / 2.0, (GROUND - BODY).toDouble())
         g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0)
-        canvas.g = g
-        rig.draw(canvas)
+        rig.draw(sheet.canvas)
     }
 }
 
@@ -946,6 +972,13 @@ fun renderFox(f: DrawnFox, size: Int): BufferedImage {
     g.translate(size / 2.0, size * 0.90); g.scale(k, k); g.translate(-200.0, -392.0)
     f.draw(VectorCanvas().also { it.g = g }); g.dispose()
     return img
+}
+
+/** Значок программы для Windows (.ico с картинкой PNG внутри). */
+fun icon(out: String) {
+    val b = java.io.ByteArrayOutputStream(); ImageIO.write(renderFox(DrawnFox().apply { sit = 1f; heading = 75f; expression = "happy"; repeat(60) { update(0.03f) } }, 256), "png", b); val png = b.toByteArray()
+    val h = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN); h.putShort(0).putShort(1).putShort(1).put(0).put(0).put(0).put(0).putShort(1).putShort(32).putInt(png.size).putInt(22)
+    java.io.File(out).writeBytes(h.array() + png)
 }
 
 /** Проверка без экрана: рисует кадры рига в PNG и меряет скорость. */
@@ -975,10 +1008,13 @@ fun selfTest(out: String) {
 }
 
 fun main(args: Array<String>) {
+    if (args.firstOrNull() == "--icon") { icon(args[1]); return }
     if (args.firstOrNull() == "--selftest") { selfTest(args.getOrElse(1) { "selftest.png" }); return }
-    System.setProperty("sun.java2d.opengl", "true")
+    // окошки маленькие и прозрачные: видеокарта тут только мешает (каждый кадр пришлось бы забирать из неё обратно)
+    if (!System.getProperty("os.name").startsWith("Mac")) for ((k, v) in listOf("sun.java2d.opengl" to "false", "sun.java2d.d3d" to "false", "sun.java2d.noddraw" to "true", "sun.java2d.xrender" to "false")) if (System.getProperty(k) == null) System.setProperty(k, v)
     LOG = "--log" in args
     if ("--watch" in args) { watchTest(); return }
+    if ("--pace" in args) { paceTest(); System.exit(0) }
     args.indexOf("--life").takeIf { it >= 0 }?.let { i -> lifeTest(args[i + 1].toFloat(), args.getOrElse(i + 2) { "all" }, args.getOrElse(i + 3) { "" }); return }
     // запустили второй раз — просто зовём того, кто уже есть
     val door = if ("--new" in args) null else try { java.net.ServerSocket(47613, 4, java.net.InetAddress.getLoopbackAddress()) } catch (_: Exception) {
@@ -1018,15 +1054,15 @@ fun main(args: Array<String>) {
             tray.addMouseListener(object : MouseAdapter() { override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1 && fox.away) fox.call() } })
             SystemTray.getSystemTray().add(tray)
             fox.onTimer = { tray.displayMessage("Время вышло! ⏰", "Ты молодец — отдохни", TrayIcon.MessageType.INFO) }
-            Timer(700) { if (power.state != fox.on) power.state = fox.on; tray.toolTip = if (fox.on) "Помогайка на экране" else "Помогайка спит — нажми, чтобы позвать" }.start()
+            Timer(700) { if (power.state != fox.on) power.state = fox.on; val tip = if (fox.on) "Помогайка на экране" else "Помогайка спит — нажми, чтобы позвать"; if (tray.toolTip != tip) tray.toolTip = tip }.start()
         } catch (_: Exception) {}
         // позвать неоткуда (нет значка у часов): убрали — значит выключили; позовёт повторный запуск
         else fox.onAway = { if ("--basket" !in args && "--keep" !in args && !settings.visible) System.exit(0) }; settings.onClose = { if (fox.away && !SystemTray.isSupported()) System.exit(0) }
-        var last = System.nanoTime()
+        FineClock.start(); var last = System.nanoTime()
         Timer(16) {
             val now = System.nanoTime()
             val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f); last = now
-            fox.update(dt)
+            fox.update(dt); FineClock.on = fox.on && !fox.asleep
             if (LOG && now / 500_000_000L != (now - (dt * 1e9f).toLong()) / 500_000_000L) println(fox.where())
         }.start()
     }

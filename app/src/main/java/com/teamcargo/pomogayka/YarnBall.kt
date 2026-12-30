@@ -38,7 +38,7 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
     private var inTeeth = false
     override val gone get() = !alive
     /** Несёт в зубах: центр клубка здесь. */
-    override fun carry(x: Float, y: Float) { inTeeth = true; vx = 0f; vy = 0f; val nx = x - size / 2f; art.roll((nx - this.x) / (size * 1.2f), 0f, 0f); this.x = nx; this.y = y - size / 2f; place() }
+    override fun carry(x: Float, y: Float) { if (!inTeeth) Tempo.wake(this); inTeeth = true; vx = 0f; vy = 0f; val nx = x - size / 2f; art.roll((nx - this.x) / (size * 1.2f), 0f, 0f); this.x = nx; this.y = y - size / 2f; place() }
     override fun drop() { if (inTeeth) { inTeeth = false; squash = 0.8f; vy = 60f * density; clamp(); place(); lastTouch = SystemClock.uptimeMillis() } }
     /** Когда клубок последний раз трогали (палец или лапа). */
     var lastTouch = SystemClock.uptimeMillis(); private set
@@ -58,7 +58,6 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
     private val art = YarnArt()
     private val rc = AndroidRigCanvas(ctx.resources, null, true)
     private var drawScale = 1f
-    private var frameNo = 0
 
     private val view = object : View(ctx) {
         override fun onDraw(c: Canvas) {
@@ -111,7 +110,7 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
 
     /** Лапа поддала клубок. */
     fun kick(dvx: Float, dvy: Float) {
-        vx += dvx; vy += dvy; squash = 1f; lastTouch = SystemClock.uptimeMillis()
+        vx += dvx; vy += dvy; squash = 1f; lastTouch = SystemClock.uptimeMillis(); if (alive) Tempo.wake(this)
     }
 
     fun remove() {
@@ -127,7 +126,7 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
         val now = SystemClock.uptimeMillis()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                held = true; inTeeth = false; downT = now; downX = e.rawX; downY = e.rawY
+                Tempo.wake(this); held = true; inTeeth = false; downT = now; downX = e.rawX; downY = e.rawY
                 grabDX = e.rawX - x; grabDY = e.rawY - y; vx = 0f; vy = 0f
                 trail.clear(); trail.addLast(floatArrayOf(now.toFloat(), e.rawX, e.rawY))
                 lastTouch = now
@@ -163,7 +162,8 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!alive) return
-        val dt = if (lastNs == 0L) 0.016f else ((frameTimeNanos - lastNs) / 1e9f).coerceIn(0f, 0.05f)
+        if (!Tempo.due(frameTimeNanos, lastNs, gap())) { Choreographer.getInstance().postFrameCallback(this); return }
+        val dt = if (lastNs == 0L) 0.016f else ((frameTimeNanos - lastNs) / 1e9f).coerceIn(0f, 0.1f)
         lastNs = frameTimeNanos
         if (!held && !inTeeth) {
             // катится по экрану с трением, отскакивает от краёв
@@ -181,9 +181,11 @@ class YarnBall(ctx: Context, private val wm: WindowManager, startCX: Float, star
         if (inTeeth) art.roll(0f, 0f, dt) else if (!held) art.roll(vx * dt / (size * 0.38f), vy * dt / (size * 0.38f), dt) else art.roll(0f, 0f, dt)
         drawScale += ((if (overBin) 0.6f else 1f) - drawScale) * (1f - exp(-14f * dt))
         squash *= exp(-10f * dt)
-        if (held || inTeeth || speed > 0f || squash > 0.02f || frameNo++ % 6 == 0) view.invalidate()   // лежит — перерисовываем реже, бережём батарею
-        Choreographer.getInstance().postFrameCallback(this)
+        view.invalidate()
+        if (alive) Tempo.next(this, gap())
     }
+    /** Лежит — перерисовываем реже, бережём батарею. */
+    private fun gap() = if (held || inTeeth || speed > 0f || squash > 0.02f) Tempo.moving else Tempo.STILL
 
     private fun clamp() {
         x = x.coerceIn(0f, (dm.widthPixels - size).toFloat().coerceAtLeast(0f))

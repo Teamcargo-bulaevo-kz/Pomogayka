@@ -1,0 +1,66 @@
+# Страница загрузки: https://github.com/Teamcargo-bulaevo-kz/Pomogayka/releases/latest
+# Два подписанных файла — для Windows и для Android. Собирается, когда в описании коммита есть слово [выпуск].
+name: Выпуск
+on:
+  push:
+    branches: [ main, "claude/**" ]
+  workflow_dispatch:
+jobs:
+  android:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[выпуск]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - run: gradle assembleRelease && cp app/build/outputs/apk/release/app-release.apk Pomogayka-Android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: release-android, path: Pomogayka-Android.apk }
+  windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[выпуск]')
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Собрать установщик
+        run: |
+          gradle -p desktop jar
+          java -jar desktop/build/libs/Pomogayka.jar --icon fox.ico
+          jpackage --type exe --name Pomogayka --app-version 1.0.${{ github.run_number }} --vendor Pomogayka --icon fox.ico \
+            --input desktop/build/libs --main-jar Pomogayka.jar --dest out \
+            --win-per-user-install --win-menu --win-shortcut --win-upgrade-uuid 6f1a2c0e-5b1d-4a57-9c3e-7d2f0b9a41c6
+          mv out/*.exe Pomogayka-Windows.exe
+      - name: Установить и запустить, как это сделает человек
+        run: |
+          ./Pomogayka-Windows.exe //quiet //norestart || true
+          sleep 5
+          APP=$(find "$LOCALAPPDATA" -name Pomogayka.exe | head -1); echo "установлено: $APP"; test -n "$APP"
+          "$APP" & sleep 20; tasklist | grep -i pomogayka
+      - uses: actions/upload-artifact@v4
+        with: { name: release-windows, path: Pomogayka-Windows.exe }
+  publish:
+    needs: [ android, windows ]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: release-*, merge-multiple: true }
+      - name: Выложить
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          cat > notes.md <<'TXT'
+          ## Что скачать
+
+          - 🖥️ **Компьютер с Windows** — `Pomogayka-Windows.exe`. Скачай, открой, готово: ярлык появится на рабочем столе. Если выскочит синее окно «Защитил ваш компьютер» — «Подробнее» → «Выполнить в любом случае».
+          - 📱 **Телефон Android** — `Pomogayka-Android.apk`. Скачай на телефон и открой. Если стоит прежняя версия и телефон не хочет обновлять — сначала удали её.
+
+          Файлы «Source code» не нужны: GitHub добавляет их сам, это исходный код.
+          TXT
+          gh release create "v1.0.${{ github.run_number }}" --target "$GITHUB_SHA" --latest --title "Помогайка 1.0.${{ github.run_number }}" --notes-file notes.md \
+            "Pomogayka-Windows.exe#🖥️ Для Windows — скачай и открой" "Pomogayka-Android.apk#📱 Для Android — скачай на телефон и открой"

@@ -262,6 +262,7 @@ fun drawn(f: com.teamcargo.pomogayka.rig.DrawnFox, t: Float, prev: Float): Strin
 }
 
 fun main(args: Array<String>) {
+    when (args.getOrNull(0)) { "golden" -> { goldenMain(File(args[1])); return }; "goldcmp" -> { goldenCompare(File(args[1]), File(args[2])); return }; "cost" -> { costMain(); return } }
     if (args.getOrNull(6) == "drawn") { drawnMain(args); return }
     if (args.getOrNull(6) == "ball") { ballMain(args); return }
     if (args.getOrNull(6) == "anatomy") { anatomyMain(args); return }
@@ -677,7 +678,7 @@ fun showMain(out: String) {
     val W = 960; val H = 640; val fps = 25; val w = 300f; val unit = w / 400f * com.teamcargo.pomogayka.rig.DrawnFox.SCALE; val area = floatArrayOf(150f, 300f, W - 150f, 560f); val rate = Voice.RATE
     val raw = File("$out.wav"); val tmp = File("$out.tmp.mp4"); val snd = FloatArray(rate * 150); var n = 0
     val ff = ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "${W}x$H", "-r", "$fps", "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", tmp.path).redirectError(ProcessBuilder.Redirect.INHERIT).start(); val pipe = ff.outputStream.buffered(1 shl 20)
-    fun voice(k: Float = 1f) = Voice { d, v -> val at = (n.toLong() * rate / fps).toInt(); for (i in d.indices) if (at + i < snd.size) snd[at + i] += d[i] / 32768f * v * k }
+    fun voice(k: Float = 1f) = Voice { make, v -> val d = make(); val at = (n.toLong() * rate / fps).toInt(); for (i in d.indices) if (at + i < snd.size) snd[at + i] += d[i] / 32768f * v * k }
     class Yarn : com.teamcargo.pomogayka.rig.Toy { val art = YarnArt(); override var cx = 780f; override var cy = 500f; var vx = -420f; var vy = -160f; override val moving get() = kotlin.math.hypot(vx, vy) > 40; override val held = false; override val gone = false; var teeth = false
         override fun carry(x: Float, y: Float) { teeth = true; cx = x; cy = y; vx = 0f; vy = 0f }; override fun drop() { teeth = false; vy = 60f }
         fun step(dt: Float) { if (!teeth) { cx += vx * dt; cy += vy * dt; if (cx !in 40f..920f) { vx = -vx * 0.7f; cx = cx.coerceIn(40f, 920f) }; if (cy !in 330f..545f) { vy = -vy * 0.6f; cy = cy.coerceIn(330f, 545f) } }; art.roll(vx * dt / 24f, vy * dt / 24f, dt); val k = kotlin.math.exp(-1.3f * dt); vx *= k; vy *= k } }

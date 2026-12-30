@@ -34,6 +34,8 @@ class YarnArt {
         }
     }
 
+    private val seg = 30; private val pts = FloatArray(70)
+    private val turnCos = FloatArray(seg + 1) { cos(PI.toFloat() * (2f * it / seg - 1f)) }; private val turnSin = FloatArray(seg + 1) { sin(PI.toFloat() * (2f * it / seg - 1f)) }
     private class Wrap(val x: Float, val y: Float, val z: Float, val hs: FloatArray)
     private val wraps = listOf(
         wrap(0.2f, 1f, 0.15f, FloatArray(9) { -0.88f + it * 0.22f }),
@@ -43,9 +45,10 @@ class YarnArt {
     )
     private fun wrap(x: Float, y: Float, z: Float, hs: FloatArray): Wrap { val l = sqrt(x * x + y * y + z * z); return Wrap(x / l, y / l, z / l, hs) }
 
-    private fun disc(x: Float, y: Float, rx: Float, ry: Float) = FloatArray(72) { val t = 2f * PI.toFloat() * (it / 2) / 36f; if (it % 2 == 0) x + rx * cos(t) else y + ry * sin(t) }
+    private fun disc(x: Float, y: Float, rx: Float, ry: Float) = ovalOf(x, y, rx, ry, 36)
 
     fun draw(c: RigCanvas, squash: Float) {
+        Arena.frame()
         val r = 38f; val cx = 50f; val cy = 49f
         for (i in 0 until 4) c.fillPolygon(disc(cx, 90f, r * (0.95f - i * 0.12f), 6.5f - i), 0x16000000)
         val kx = 1f + squash * 0.13f; val ky = 1f - squash * 0.13f; val by = cy + r
@@ -62,7 +65,6 @@ class YarnArt {
         c.fillPolygon(disc(px(0f), py(0f), (r + 3.4f) * kx, (r + 3.4f) * ky), 0xFF8E1F3F.toInt())
         c.fillPolygon(disc(px(0f), py(0f), (r + 0.6f) * kx, (r + 0.6f) * ky), 0xFFC93A5C.toInt())
         // витки: каждый — тёмный край, нитка и светлая жилка; следующий моток ложится поверх
-        val seg = 30
         c.pushClip(disc(px(0f), py(0f), (r + 2.2f) * kx, (r + 2.2f) * ky))
         for ((wi, w) in wraps.withIndex()) {
             val nx = m[0] * w.x + m[1] * w.y + m[2] * w.z; val ny = m[3] * w.x + m[4] * w.y + m[5] * w.z; val nz = m[6] * w.x + m[7] * w.y + m[8] * w.z
@@ -74,18 +76,16 @@ class YarnArt {
             val main = if (wi % 2 == 0) 0xFFEE5B79.toInt() else 0xFFF77E95.toInt()
             for (h in w.hs) {
                 val q = sqrt(1f - h * h) * 0.985f
-                val pts = ArrayList<Float>()
-                for (i in 0..seg) { val t = PI.toFloat() * (2f * i / seg - 1f); val ct = cos(t) * q; val st = sin(t) * q
-                    if (nz * h + az * ct + bz * st >= -0.02f) { pts += px(nx * h + ax * ct + bx * st); pts += py(ny * h + ay * ct + byy * st) } }
-                if (pts.size < 6) continue
+                var m2 = 2      // первая пара — запас под конец нитки
+                for (i in 0..seg) { val ct = turnCos[i] * q; val st = turnSin[i] * q
+                    if (nz * h + az * ct + bz * st >= -0.02f) { pts[m2++] = px(nx * h + ax * ct + bx * st); pts[m2++] = py(ny * h + ay * ct + byy * st) } }
+                if (m2 < 8) continue
                 // концы уводим за край шара, чтобы нитка «уходила» назад, а не обрывалась
-                if (pts.size < (seg + 1) * 2) {
-                    val e = pts.size - 2; val c0x = px(0f); val c0y = py(0f)
-                    pts += c0x + (pts[e] - c0x) * 1.25f; pts += c0y + (pts[e + 1] - c0y) * 1.25f
-                    val x0 = pts[0]; val y0 = pts[1]
-                    pts.add(0, c0y + (y0 - c0y) * 1.25f); pts.add(0, c0x + (x0 - c0x) * 1.25f)
-                }
-                val a = pts.toFloatArray()
+                val whole = m2 == (seg + 1) * 2 + 2
+                if (!whole) { val c0x = px(0f); val c0y = py(0f)
+                    pts[m2] = c0x + (pts[m2 - 2] - c0x) * 1.25f; pts[m2 + 1] = c0y + (pts[m2 - 1] - c0y) * 1.25f; m2 += 2
+                    pts[0] = c0x + (pts[2] - c0x) * 1.25f; pts[1] = c0y + (pts[3] - c0y) * 1.25f }
+                val from = if (whole) 2 else 0; val a = Arena.take(m2 - from); System.arraycopy(pts, from, a, 0, a.size)
                 c.strokePolyline(a, 8.6f, 0xFFB02A4C.toInt()); c.strokePolyline(a, 6.2f, main); c.strokePolyline(a, 1.6f, 0x70FFE3E8)
             }
         }

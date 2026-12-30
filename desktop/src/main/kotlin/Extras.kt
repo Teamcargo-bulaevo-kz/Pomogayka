@@ -26,11 +26,12 @@ class Speaker {
     private val alive = AtomicInteger()
     /** Когда сам звучал: чтобы не принять свой голос за музыку. */
     @Volatile var usedAt = 0L; private set
-    fun play(pcm: ShortArray, volume: Float) {
+    fun play(sound: () -> ShortArray, volume: Float) {
         if (alive.get() >= 5) return
-        alive.incrementAndGet(); usedAt = nowMs() + pcm.size * 1000L / Voice.RATE
+        alive.incrementAndGet(); usedAt = nowMs() + 1500L      // точнее — когда звук посчитан
         pool.execute {
             try {
+                val pcm = sound(); usedAt = nowMs() + pcm.size * 1000L / Voice.RATE
                 val f = AudioFormat(Voice.RATE.toFloat(), 16, 1, true, false)
                 AudioSystem.getSourceDataLine(f).use { l ->
                     l.open(f); l.start()
@@ -75,14 +76,13 @@ class Words {
 /** Второй зверёк в своём окне. */
 class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatArray, private val hand: (Point, Float) -> MouseAdapter?, private val look: (Buddy) -> Unit) {
     val buddy = Buddy(pet, coat, x, y, W.toFloat(), area)
-    private val canvas = VectorCanvas()
+    private val sheet = Sheet()
     private val win = transparentWindow(W, H)
     private var hold = false; private var path = 0f; private var last = Point(); private var down = Point()
     private val panel = object : JPanel() {
         init { isOpaque = false }
-        override fun paintComponent(g0: Graphics) {
-            val g = g0 as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-            g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); canvas.g = g; buddy.rig.draw(canvas)
+        override fun paintComponent(g0: Graphics) = sheet.paint(g0 as Graphics2D, width, height) { g ->
+            g.translate(W / 2.0, GROUND.toDouble()); g.scale(S.toDouble(), S.toDouble()); g.translate(-200.0, -392.0); buddy.rig.draw(sheet.canvas)
         }
     }
     val bounds: Rectangle get() = win.bounds
@@ -99,8 +99,9 @@ class Friend(pet: String, coat: String?, x: Float, y: Float, area: () -> FloatAr
         panel.addMouseListener(ma); panel.addMouseMotionListener(ma)
         place(); win.isVisible = true
     }
-    private fun place() { win.setLocation((buddy.x - W / 2f).roundToInt(), (buddy.y - GROUND).roundToInt()) }
-    fun update(dt: Float) { look(buddy); buddy.update(dt); place(); panel.repaint() }
+    private val beat = Beat()
+    private fun place() { win.moveTo((buddy.x - W / 2f).roundToInt(), (buddy.y - GROUND).roundToInt()) }
+    fun update(dt: Float) { look(buddy); buddy.update(dt); place(); val r = buddy.rig; if (beat.due(if (r.lively || r.speed > 1f || r.hang > 0f) 0 else if (r.sleep > 0.5f) 60 else 28)) panel.repaint() }
     fun remove() { win.dispose() }
 }
 

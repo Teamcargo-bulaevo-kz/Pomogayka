@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
 import android.view.View
+import android.view.animation.AnimationUtils
 import com.teamcargo.pomogayka.rig.DrawnFox
 import com.teamcargo.pomogayka.rig.FoxRig
 import com.teamcargo.pomogayka.rig.SleepRig
@@ -258,10 +259,8 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         super.onDraw(canvas)
         if (cartoon) {
             drawCartoon(canvas)
-            // спокойно сидит или спит — рисуем реже: меньше греется телефон и меньше поводов закрыть приложение
-            val calm = !drawn.lively && (scene == null || scene!!.asleep) && !carried && climbHeading.isNaN() && lift < 0.01f && purr == 0f && hand == 0f && fly == null &&
-                dustStart < 0 && abs(roll) < 0.5f && SystemClock.uptimeMillis() - lastMoveAt > 700
-            if (!calm) postInvalidateOnAnimation() else postInvalidateDelayed(if (frame == "sleep") 60L else 30L)
+            if (driven) return      // следующий кадр позовёт мозг: думают и рисуют они вместе
+            val gap = restGap(); if (gap == Tempo.moving) postInvalidateOnAnimation() else postInvalidateDelayed(gap.toLong())
             return
         }
         if (frames.isEmpty()) return
@@ -274,9 +273,19 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         })
     }
 
+    /** Кадры задаёт [FoxBrain]; пока он не работает (экран заблокирован), вид живёт сам. */
+    var driven = false
+    /** Через сколько нужен следующий кадр: спокойно сидит или спит — реже. Меньше греется телефон и меньше поводов закрыть приложение. */
+    fun restGap(): Float {
+        val s = scene
+        val calm = !drawn.lively && (s == null || s.asleep) && !carried && climbHeading.isNaN() && lift < 0.01f && purr == 0f && hand == 0f && fly == null &&
+            dustStart < 0 && abs(roll) < 0.5f && SystemClock.uptimeMillis() - lastMoveAt > 700
+        return if (!calm) Tempo.moving else if (frame == "sleep") Tempo.NAP else Tempo.CALM
+    }
+
     /** Лисёнок, нарисованный кодом: сам встаёт, идёт в сторону движения окна (боком, к зрителю, спиной) и садится. */
     private fun drawCartoon(canvas: Canvas) {
-        val now = SystemClock.uptimeMillis()
+        val now = AnimationUtils.currentAnimationTimeMillis()      // время кадра, а не момента рисования: шаг ровнее
         val dt = ((now - lastT).coerceIn(0L, 100L)) / 1000f
         lastT = now
         val w = width.toFloat()
@@ -334,7 +343,7 @@ class PetAvatarView(context: Context, private val pet: String) : View(context) {
         }
         f.update(dt); onArt?.invoke(dt, f)
         if (dustStart >= 0) {
-            val u = (now - dustStart) / 420f
+            val u = ((now - dustStart) / 420f).coerceAtLeast(0f)
             if (u >= 1f) dustStart = -1 else for (i in 0 until 5) {
                 val dir = if (i % 2 == 0) 1f else -1f
                 dustPaint.alpha = (150 * (1f - u)).toInt()

@@ -76,6 +76,7 @@ class BasketWindow(ctx: Context, private val wm: WindowManager, private val w: I
 
     override fun doFrame(ns: Long) {
         if (!ticking) return
+        if (!Tempo.due(ns, lastNs, Tempo.moving)) { Choreographer.getInstance().postFrameCallback(this); return }
         val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1e9f).coerceIn(0f, 0.04f); lastNs = ns
         t += dt; v += (((if (shown) 1f else 0f) - k) * 260f - v * 19f) * dt; k = (k + v * dt).coerceAtLeast(0f)
         heat += ((if (hot) 1f else 0f) - heat) * (dt * 12f).coerceAtMost(1f)

@@ -11,9 +11,10 @@ import kotlin.random.Random
 
 /**
  * Голоса и шорохи питомца. Звуки не записаны, а считаются формулами — поэтому нет ни файлов, ни чужих записей.
- * [out] получает готовый звук (моно, [RATE] отсчётов в секунду) и громкость 0..1.
+ * [play] получает, как посчитать звук (моно, [RATE] отсчётов в секунду), и громкость 0..1; считать лучше в стороннем потоке.
  */
-class Voice(private val out: (ShortArray, Float) -> Unit) {
+class Voice(private val play: (() -> ShortArray, Float) -> Unit) {
+    private inline fun out(volume: Float, crossinline sound: () -> ShortArray) = play({ sound() }, volume)
     /** Идёт видео, музыка или звонок — молчит. */
     var hush = false
     private var purrIn = 0f; private var snoreIn = 0f; private var stepIn = 0f; private var talkIn = 0f
@@ -26,26 +27,26 @@ class Voice(private val out: (ShortArray, Float) -> Unit) {
             if (hush) continue
             val young = 1.35f - 0.35f * f.grow          // малыш пищит тоньше
             when (n) {
-                "step" -> if (stepIn <= 0f) { stepIn = 0.09f; out(cached("step${Random.nextInt(3)}") { step() }, 0.10f) }
-                "voice" -> if (talkIn <= 0f) { talkIn = 1.2f; out(vary(cached(f.pet) { call(f.pet) }, young * (0.94f + Random.nextFloat() * 0.12f)), 0.34f) }
-                "eep" -> if (talkIn <= 0f) { talkIn = 0.8f; out(vary(cached("eep") { eep() }, young), 0.22f) }
-                "yawn" -> out(vary(cached("yawn") { yawn() }, young), 0.2f)
-                "munch" -> out(cached("munch") { munch() }, 0.22f)
-                "flap" -> out(cached("flap") { flap() }, 0.2f)
-                "splash" -> out(vary(cached("splash") { splash() }, 0.85f + Random.nextFloat() * 0.4f), 0.2f)
-                "bell" -> out(cached("bell") { bell() }, 0.4f)
-                "pop" -> out(cached("pop") { pop() }, 0.25f)
+                "step" -> if (stepIn <= 0f) { stepIn = 0.09f; out(0.10f) { cached("step${Random.nextInt(3)}") { step() } } }
+                "voice" -> if (talkIn <= 0f) { talkIn = 1.2f; val who = f.pet; out(0.34f) { vary(cached(who) { call(who) }, young * (0.94f + Random.nextFloat() * 0.12f)) } }
+                "eep" -> if (talkIn <= 0f) { talkIn = 0.8f; out(0.22f) { vary(cached("eep") { eep() }, young) } }
+                "yawn" -> out(0.2f) { vary(cached("yawn") { yawn() }, young) }
+                "munch" -> out(0.22f) { cached("munch") { munch() } }
+                "flap" -> out(0.2f) { cached("flap") { flap() } }
+                "splash" -> out(0.2f) { vary(cached("splash") { splash() }, 0.85f + Random.nextFloat() * 0.4f) }
+                "bell" -> out(0.4f) { cached("bell") { bell() } }
+                "pop" -> out(0.25f) { cached("pop") { pop() } }
             }
         }
         if (hush) return
-        if (f.purr > 0.4f || f.purrs) { if (purrIn <= 0f) { purrIn = 1.15f; out(cached("purr") { purr() }, 0.3f) } } else purrIn = 0f
-        if (f.snoring) { if (snoreIn <= 0f) { snoreIn = 4.4f; out(vary(cached("snore") { snore() }, 0.9f + Random.nextFloat() * 0.2f), 0.13f) } } else snoreIn = 1.5f
+        if (f.purr > 0.4f || f.purrs) { if (purrIn <= 0f) { purrIn = 1.15f; out(0.3f) { cached("purr") { purr() } } } } else purrIn = 0f
+        if (f.snoring) { if (snoreIn <= 0f) { snoreIn = 4.4f; out(0.13f) { vary(cached("snore") { snore() }, 0.9f + Random.nextFloat() * 0.2f) } } } else snoreIn = 1.5f
     }
 
     companion object {
         const val RATE = 22050
         private val cache = HashMap<String, ShortArray>()
-        private fun cached(n: String, make: () -> FloatArray) = cache.getOrPut(n) { pack(make()) }
+        private fun cached(n: String, make: () -> FloatArray): ShortArray = synchronized(cache) { cache.getOrPut(n) { pack(make()) } }
         /** Все звуки по именам — для проверки. */
         fun all(): Map<String, FloatArray> = mapOf("fox" to call("fox"), "cat" to call("cat"), "dog" to call("dog"), "eep" to eep(), "yawn" to yawn(), "munch" to munch(), "flap" to flap(), "splash" to splash(), "bell" to bell(), "pop" to pop(), "purr" to purr(), "snore" to snore(), "step" to step())
 

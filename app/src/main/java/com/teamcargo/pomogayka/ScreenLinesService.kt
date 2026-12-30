@@ -56,27 +56,35 @@ class ScreenLinesService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         when (e?.eventType) {
-            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> { onKey?.invoke(); if (SystemClock.uptimeMillis() - keyboardAt > 2_000) { keyboardAt = SystemClock.uptimeMillis(); scanSoon() }; return }
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> { onScroll?.invoke(); return }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { opened(e.packageName?.toString() ?: return); return }
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {}
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> { onKey?.invoke(); if (SystemClock.uptimeMillis() - keyboardAt > 2_000) { keyboardAt = SystemClock.uptimeMillis(); changed = true; scanSoon() }; return }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> { changed = true; onScroll?.invoke(); return }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { changed = true; val pkg = e.packageName?.toString() ?: return; if (pkg != lastPkg) worker?.post { opened(pkg) }; return }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> changed = true
             else -> return
         }
         val f = onClick ?: return
-        val r = Rect()
-        try { (e.source ?: return).getBoundsInScreen(r) } catch (_: Exception) { return }
-        if (!r.isEmpty) f(r.exactCenterX(), r.exactCenterY())
+        // где нажали, отвечает сама та программа, и иногда не сразу: спрашиваем из своего потока, питомец тем временем двигается
+        @Suppress("DEPRECATION") val copy = AccessibilityEvent.obtain(e)
+        worker?.post {
+            val r = Rect()
+            try { copy.source?.getBoundsInScreen(r) } catch (_: Exception) {}
+            if (!r.isEmpty) main.post { f(r.exactCenterX(), r.exactCenterY()) }
+        }
     }
+    private val main = Handler(android.os.Looper.getMainLooper())
+    /** На экране что-то сдвинулось с прошлого осмотра. */
+    @Volatile private var changed = true
+    private var scannedAt = 0L
 
     // ---- какого рода программа открыта
-    private var lastPkg = ""
+    @Volatile private var lastPkg = ""
     private val kinds = HashMap<String, String>()
     private fun opened(pkg: String) {
         // клавиатура, шторка и сам питомец — не программы
         if (pkg == lastPkg || pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         val ime = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
         if (pkg == ime) return
-        lastPkg = pkg; onApp?.invoke(kinds.getOrPut(pkg) { kindOf(pkg) })
+        lastPkg = pkg; val kind = kinds.getOrPut(pkg) { kindOf(pkg) }; main.post { onApp?.invoke(kind) }
     }
     /** Род программы сообщает сам телефон (так её отметил разработчик). */
     private fun kindOf(pkg: String): String = try {
@@ -89,8 +97,9 @@ class ScreenLinesService : AccessibilityService() {
     } catch (_: Exception) { "" }
 
     private fun scanSoon() {
-        if (pending) return
-        pending = true
+        // осмотр отвлекает открытую программу; если там ничего не менялось, хватит и раза в четыре секунды
+        if (pending || !changed && SystemClock.uptimeMillis() - scannedAt < 4_000) return
+        pending = true; changed = false; scannedAt = SystemClock.uptimeMillis()
         worker?.post { try { scan() } catch (_: Exception) {} finally { pending = false } } ?: run { pending = false }
     }
 
@@ -113,6 +122,7 @@ class ScreenLinesService : AccessibilityService() {
             }
             @Suppress("DEPRECATION") n.recycle()
         }
-        rects = out; version++
+        val same = out.size == rects.size && out.indices.all { out[it].contentEquals(rects[it]) }
+        if (!same) { rects = out; version++ }
     }
 }

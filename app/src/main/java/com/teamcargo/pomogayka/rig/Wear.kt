@@ -27,16 +27,9 @@ internal class HeadSpace(private val at: (Float, Float, Float) -> Unit, private 
 }
 
 /** Выпуклая оболочка набора точек. */
-internal fun hull(vararg polys: FloatArray): FloatArray {
-    val p = ArrayList<FloatArray>(); for (q in polys) for (i in 0 until q.size / 2) p += floatArrayOf(q[i * 2], q[i * 2 + 1])
-    p.sortWith(compareBy({ it[0] }, { it[1] }))
-    fun cross(o: FloatArray, a: FloatArray, b: FloatArray) = (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-    val h = ArrayList<FloatArray>()
-    for (pass in 0..1) { val base = h.size; for (q in if (pass == 0) p else p.asReversed()) { while (h.size >= base + 2 && cross(h[h.size - 2], h[h.size - 1], q) <= 0f) h.removeAt(h.size - 1); h += q }; h.removeAt(h.size - 1) }
-    return FloatArray(h.size * 2) { h[it / 2][it % 2] }
-}
+internal fun hull(vararg polys: FloatArray): FloatArray = hull(polys.asList())
 private fun wider(p: FloatArray, w: Float): FloatArray { val n = p.size / 2; var cx = 0f; var cy = 0f; for (i in 0 until n) { cx += p[i * 2]; cy += p[i * 2 + 1] }; cx /= n; cy /= n
-    return FloatArray(p.size) { val i = it / 2; val dx = p[i * 2] - cx; val dy = p[i * 2 + 1] - cy; val l = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(0.1f); if (it % 2 == 0) p[it] + dx / l * w else p[it] + dy / l * w } }
+    val o = Arena.take(p.size); for (i in 0 until n) { val dx = p[i * 2] - cx; val dy = p[i * 2 + 1] - cy; val l = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(0.1f); o[i * 2] = p[i * 2] + dx / l * w; o[i * 2 + 1] = p[i * 2 + 1] + dy / l * w }; return o }
 
 /** Наряды. Рисуются поверх головы, уши выглядывают из-за шапки. */
 internal object Wear {

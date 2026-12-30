@@ -47,7 +47,7 @@ def rec(n, sec): return subprocess.Popen(['adb', 'shell', f'screenrecord --time-
 def pull(p, n): p.wait(); time.sleep(1); subprocess.run(['adb', 'pull', f'/sdcard/{n}.mp4', f'try/{n}.mp4'], capture_output=True)
 
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])
-subprocess.run(['adb', 'install', '-r', '-g', 'app-debug.apk'], check=True)
+subprocess.run(['adb', 'install', '-r', '-g', 'app-release.apk'], check=True)
 sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
 def nodes():
@@ -270,7 +270,7 @@ def part_scenes():
         if 'сценка: sulk' in journal(): break
     shot('91_sulk'); check('обиделся', 'сценка: sulk' in journal()); time.sleep(3)
     pids = sh(f'dumpsys media.audio_flinger | grep -c {pid()}'); say('  звук: дорожек', pids); check('питомец и друг живы', pet() is not None and 'pomogayka-friend' in sh('dumpsys window windows'))
-    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); sh('dumpsys battery reset')
+    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); say(sh(f'dumpsys gfxinfo {PKG} | grep -E "Total frames|Janky frames:|th percentile" | head -6')); say('заминок:', sh('logcat -d -s Pomogayka:I | grep -c заминка')); sh('dumpsys battery reset')
 
 def part_life():
     """Три минуты с хозяином, который тыкает в экран: бегает за пальцем, меняет занятия и нигде не засиживается."""
@@ -287,7 +287,7 @@ def part_alone():
     show('input keyevent KEYCODE_HOME'); r = rec('alone', 75); pos = []
     for i in range(20): time.sleep(3); pos.append(pet()); i % 2 or shot(f'30_alone_{i:02d}')
     check('сам себя занимает', len(set(pos)) > 4, f'разных мест {len(set(pos))} за минуту'); pull(r, 'alone')
-    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"'))
+    say('процессор:', sh(f'top -b -n 3 -d 2 -p {pid()} | grep pomogayka | tail -1')); say(sh(f'dumpsys meminfo {PKG} | grep "TOTAL PSS"')); say(sh(f'dumpsys gfxinfo {PKG} | grep -E "Total frames|Janky frames:|th percentile" | head -6')); say('заминок:', sh('logcat -d -s Pomogayka:I | grep -c заминка'))
 
 def part_alive():
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); check('выключатель', master(True)); time.sleep(2); a = pid()
@@ -299,7 +299,7 @@ def part_alive():
     while time.time() - t < 60 and not (pid() not in ('', a) and pet()): time.sleep(1)
     check('вернулся сам после закрытия процесса', pid() not in ('', a) and pet() is not None, f'{a} → {pid()}, через {time.time()-t:.0f} с'); shot('40_back')
     # обновили приложение — возвращается сам
-    a = pid(); subprocess.run(['adb', 'install', '-r', '-g', 'app-debug.apk'], capture_output=True); t = time.time()
+    a = pid(); subprocess.run(['adb', 'install', '-r', '-g', 'app-release.apk'], capture_output=True); t = time.time()
     while time.time() - t < 40 and not (pid() not in ('', a) and pet()): time.sleep(1)
     check('вернулся после обновления', pet() is not None, f'через {time.time()-t:.0f} с'); time.sleep(3)
     # кнопка в шторке: выключить и включить

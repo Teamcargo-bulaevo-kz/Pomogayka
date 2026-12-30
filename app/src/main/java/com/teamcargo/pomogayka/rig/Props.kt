@@ -15,19 +15,19 @@ internal class Stage : RigCanvas {
     fun set(o: RigCanvas, px: Float, py: Float, kx: Float, ky: Float, tx: Float, ty: Float): Stage {
         out = o; ax = kx; bx = px - px * kx + tx; ay = ky; by = py - py * ky + ty; w = sqrt(abs(kx * ky)).coerceIn(0.05f, 1.3f); return this
     }
-    private fun map(p: FloatArray) = FloatArray(p.size) { if (it % 2 == 0) p[it] * ax + bx else p[it] * ay + by }
+    private fun map(p: FloatArray): FloatArray { val o = Arena.take(p.size); var i = 0; while (i < o.size) { o[i] = p[i] * ax + bx; o[i + 1] = p[i + 1] * ay + by; i += 2 }; return o }
     override fun drawMesh(layer: Int, verts: FloatArray, alpha: Float) {}
     override fun drawMeshTinted(layer: Int, verts: FloatArray, argb: Int) {}
     override fun pushClip(poly: FloatArray) = out.pushClip(map(poly))
     override fun popClip() = out.popClip()
     override fun fillPolygon(poly: FloatArray, argb: Int) = out.fillPolygon(map(poly), argb)
     override fun strokePolyline(pts: FloatArray, width: Float, argb: Int) = out.strokePolyline(map(pts), width * w, argb)
+    override fun strokeLines(lines: List<FloatArray>, width: Float, argb: Int) = out.strokeLines(lines.map { map(it) }, width * w, argb)
     override fun fillShapes(polys: List<FloatArray>, cx: Float, cy: Float, r: Float, hold: Float, inner: Int, outer: Int) =
         out.fillShapes(polys.map { map(it) }, cx * ax + bx, cy * ay + by, r * max(ax, ay), hold, inner, outer)
 }
 
-internal fun ell(x: Float, y: Float, rx: Float, ry: Float = rx, n: Int = 40) =
-    FloatArray(n * 2) { val a = (it / 2) * 2f * PI.toFloat() / n; if (it % 2 == 0) x + cos(a) * rx else y + sin(a) * ry }
+internal fun ell(x: Float, y: Float, rx: Float, ry: Float = rx, n: Int = 40) = ovalOf(x, y, rx, ry, n)
 
 /** Плетёная корзинка с подушкой: домик питомца. Земля — y = 392, середина — x = 200, как у самого питомца. */
 object Basket {
@@ -60,12 +60,7 @@ object Basket {
         c.fillShapes(listOf(wall), X - 34f, RIM + 8f, 190f, 0.05f, LIGHT, DARK)
         c.pushClip(wall)
         // плетение: ряды прутьев со сдвигом через один
-        for (row in 0..4) {
-            val u = (row + 0.7f) / 5.2f; val rx = RX + (BX - RX) * u; val ry = RY + (14f - RY) * u; val y = RIM + (BOT - 6f - RIM) * u + 3f
-            c.strokePolyline(arc(rx, ry, y + 5.5f, 0f, 1f), 1.8f, 0x9A6B4320.toInt())
-            for (i in 0..9) { val t = (i + (if (row % 2 == 0) 0.25f else 0.75f)) / 10f
-                c.strokePolyline(arc(rx, ry, y, t, t + 0.052f, 5), 7f, 0x66FFE3B5); c.strokePolyline(arc(rx, ry, y + 1f, t + 0.066f, t + 0.074f, 2), 9f, 0x7A6B4320) }
-        }
+        for (r in rows) { c.strokePolyline(r.seam, 1.8f, 0x9A6B4320.toInt()); c.strokeLines(r.light, 7f, 0x66FFE3B5); c.strokeLines(r.dark, 9f, 0x7A6B4320) }
         c.popClip()
         // край подушки свешивается наружу, поверх — обод и сердечко
         c.strokePolyline(arc(RX + 2f, RY, RIM, 0f, 1f), 14f, INK); c.strokePolyline(arc(RX + 2f, RY, RIM, 0f, 1f), 9.5f, MID)
@@ -76,13 +71,20 @@ object Basket {
     }
     /** Косые стежки по ободу. */
     private fun weave(c: RigCanvas, p: FloatArray) {
-        for (i in 0 until p.size / 2 - 1 step 2) c.strokePolyline(floatArrayOf(p[i * 2] - 3f, p[i * 2 + 1] - 3.5f, p[i * 2] + 3f, p[i * 2 + 1] + 3.5f), 2f, 0xB0FFE3B5.toInt())
+        c.strokeLines(p.asList().chunked(4).filter { it.size == 4 }.map { floatArrayOf(it[0] - 3f, it[1] - 3.5f, it[0] + 3f, it[1] + 3.5f) }, 2f, 0xB0FFE3B5.toInt())
     }
+    // плетение не меняется — считается один раз
+    private class Row(val seam: FloatArray, val light: List<FloatArray>, val dark: List<FloatArray>)
+    private val rows by lazy { (0..4).map { row ->
+        val u = (row + 0.7f) / 5.2f; val rx = RX + (BX - RX) * u; val ry = RY + (14f - RY) * u; val y = RIM + (BOT - 6f - RIM) * u + 3f
+        val at = (0..9).map { (it + (if (row % 2 == 0) 0.25f else 0.75f)) / 10f }
+        Row(arc(rx, ry, y + 5.5f, 0f, 1f), at.map { arc(rx, ry, y, it, it + 0.052f, 5) }, at.map { arc(rx, ry, y + 1f, it + 0.066f, it + 0.074f, 2) }) } }
 
     private val stage = Stage()
     /** Пустая корзинка. [k] — размер 0..1 (с перелётом), [hot] — питомца держат прямо над ней: раскрывается навстречу. */
     fun empty(c: RigCanvas, k: Float, hot: Float, t: Float) {
         if (k < 0.02f) return
+        Arena.frame()
         val s = stage.set(c, X, 392f, k * (1f + 0.10f * hot), k * (1f - 0.05f * hot + 0.03f * hot * sin(t * 12f)), 0f, 0f)
         back(s); front(s)
         if (hot > 0.05f) for (q in -1..1) {   // стрелочка «сюда»

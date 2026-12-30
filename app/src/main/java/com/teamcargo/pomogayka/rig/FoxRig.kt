@@ -32,6 +32,8 @@ interface RigCanvas {
     fun popClip()
     fun fillPolygon(poly: FloatArray, argb: Int)
     fun strokePolyline(pts: FloatArray, width: Float, argb: Int)
+    /** Много отдельных линий одного цвета и толщины за раз. */
+    fun strokeLines(lines: List<FloatArray>, width: Float, argb: Int) { for (l in lines) strokePolyline(l, width, argb) }
     /**
      * Несколько фигур, слитых в одну (без наложения полупрозрачности). Цвет — радиальный градиент с центром
      * [cx],[cy] и радиусом [r]: до доли [hold] держится [inner], дальше плавно переходит в [outer]. При r = 0 — просто [outer].
