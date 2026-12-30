@@ -49,7 +49,7 @@ def pull(p, n): p.wait(); time.sleep(1); subprocess.run(['adb', 'pull', f'/sdcar
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])
 subprocess.run(['adb', 'install', '-r', '-g', 'app-release.apk'], check=True)
 # на медленном эмуляторе после загрузки зависают чужие программы, и сообщение «не отвечает» закрывает весь экран: прячем его, но кто завис — пишем в отчёт
-sh('settings put global hide_error_dialogs 1; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+sh('settings put global hide_error_dialogs 1')
 say('экран перед началом:', sh('dumpsys window | grep -E "mCurrentFocus|Not Responding|Application Error" | sort -u | head -4'), '| зависали:', sh('logcat -d -b all | grep -o "ANR in [a-zA-Z0-9._]*" | sort | uniq -c'))
 sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
@@ -167,11 +167,15 @@ def part_basket():
 def part_owner():
     sh(f'settings put secure enabled_accessibility_services {PKG}/.ScreenLinesService; settings put secure accessibility_enabled 1')
     sh(f'am start-foreground-service -n {SVC}'); time.sleep(3); H = 2280
+    def corner(): p = pet(); return bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020)
     def busy(what, act, name, tries=9):
         for _ in range(tries):
             act(); time.sleep(.25)
             if f'вместе с хозяином — {what}' in journal(): break
         ok = f'вместе с хозяином — {what}' in journal(); check(name, ok)
+        n = 0        # пока листают, сидит в уголке; перестали — уходит, поэтому место смотрим по ходу дела
+        while what == 'scroll' and ok and n < 6 and not corner(): act(); n += 1
+        if what == 'scroll': check('сидит у нижнего угла', corner(), pet())
         for _ in range(2 if act is feed else 8): act(); time.sleep(.25)
         shot('70_' + what); say('  место:', pet()); return ok
     r = rec('owner', 100); n = [0]
@@ -183,7 +187,7 @@ def part_owner():
         n[0] += 1; p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'input swipe {x} 1500 {x} 900 250' if n[0] % 4 < 2 else f'input swipe {x} 900 {x} 1500 250')
     def feed():      # лента: несколько движений подряд, без пауз на команды
         p = pet(); x = 1000 if p and p[0] < 540 else 80; sh(f'for i in 1 2; do input swipe {x} 1500 {x} 900 250; sleep 0.5; done; for i in 1 2; do input swipe {x} 900 {x} 1500 250; sleep 0.5; done')
-    busy('scroll', feed, 'листают — садится в уголок и следит'); p = pet(); check('сидит у нижнего угла', bool(p) and p[3] > H * .8 and (p[0] < 60 or p[2] > 1020), p)
+    busy('scroll', feed, 'листают — садится в уголок и следит')
     time.sleep(14); sh('am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact'); time.sleep(5); shot('71_contact')
     for t in ('Cancel', 'CANCEL', 'Skip'): tap_text(t, 0)
     for _ in range(6):
