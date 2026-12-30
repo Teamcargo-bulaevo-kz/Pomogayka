@@ -24,7 +24,7 @@ def tap_text(t, scrolls=7):
         x = dump()
         try:
             for n in ET.fromstring(x).iter('node'):
-                if (t in n.get('text', '') or t == n.get('content-desc')) and n.get('clickable') == 'true':
+                if t in n.get('text', '') and n.get('clickable') == 'true':
                     a = list(map(int, re.findall(r'\d+', n.get('bounds')))); sh(f'input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}'); return True
         except Exception as e: say('dump:', e)
         sh('input swipe 900 1700 900 900 1200'); time.sleep(1)      # медленно: быстрый бросок пролетает мимо кнопок
@@ -224,7 +224,7 @@ def part_extras():
     check('девять переключателей, все выключены', set(seen) == set(SWITCHES) and not any(seen.values()), seen); shot('80_all_off')
     for _ in range(9): sh('input swipe 900 950 900 2000 200')
     time.sleep(1); on = {}
-    for i in range(26):
+    for i in range(45):
         for d, state, b in nodes():
             p = pet() or (0, 0, 0, 0); X, Y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
             # питомец может сидеть прямо на переключателе — тогда касание достанется ему

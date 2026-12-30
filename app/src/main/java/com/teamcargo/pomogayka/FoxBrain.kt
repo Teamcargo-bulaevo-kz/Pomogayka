@@ -502,11 +502,11 @@ class FoxBrain(
     private fun planAttend(m: String) {
         attending = m; lastPlan = m; log("занятие: вместе с хозяином — $m")
         val now0 = SystemClock.uptimeMillis()
-        if (now0 > stayUntil) { val c = corner(m); queue += travel(c[0], c[1], run = m == "type") }
+        if (now0 > stayUntil) { val c = corner(m); queue += travel(c[0], c[1], run = m == "type" || hypot(c[0] - x, c[1] - y) > petW * 2f) }
         var next = 0L; var munch = 0L; var follow = 0f; var last = 0L; var pages = 0
         lateinit var me: Step
         me = Step(36_000_000L, onStart = {
-            resetPose(); view.setFrame("idle"); seenKeys = att.keyCount; seenScrolls = att.scrollCount; pages = att.pageCount
+            company.arrived(SystemClock.uptimeMillis()); resetPose(); view.setFrame("idle"); seenKeys = att.keyCount; seenScrolls = att.scrollCount; pages = att.pageCount
             last = SystemClock.uptimeMillis(); munch = last + 1_500; next = last + 2_500
             view.face(if (x > maxX / 2f) -1f else 1f)
         }, onUpdate = { _ ->

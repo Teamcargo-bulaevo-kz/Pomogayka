@@ -468,7 +468,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         if (company.style == "peek" && now > stayUntil) { stopAct(); if (play(Need("peek"), true)) return }
         val b = screenBounds(); val right = fx > b.centerX
         if (now > stayUntil) { cornerX = if (right) b.maxX.toFloat() - W * 0.62f else b.x + W * 0.62f; cornerY = if (m == "game") b.y + W * 1.1f else b.maxY.toFloat() - 6f } else { cornerX = fx; cornerY = fy }
-        startAct("own-$m", 1e9f); seenKeys = att.keyCount; seenScrolls = att.scrollCount; seenPages = att.pageCount; nextMunch = 1.5f
+        seated = false; startAct("own-$m", 1e9f); seenKeys = att.keyCount; seenScrolls = att.scrollCount; seenPages = att.pageCount; nextMunch = 1.5f
     }
 
     /** Сидит в нижнем углу: печатает вместе с тобой, следит за лентой или смотрит видео с попкорном. */
@@ -479,6 +479,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         if (company.enough(now)) { stopAct(); rig.expression = "happy"; startAct("bow", 1.7f); leaving = true; return }
         if (hypot(cornerX - fx, cornerY - fy) > 12f && stillFor < 1.2f) { rig.expression = "curious"; rig.prop = ""; go(cornerX, cornerY, if (hypot(cornerX - fx, cornerY - fy) > 500f) 330f else 130f); stillFor = min(stillFor, 0.9f); return }
         if (stillFor < 0.4f) return
+        if (!seated) { seated = true; company.arrived(now) }
         val b = screenBounds(); val side = if (fx > b.centerX) -1f else 1f; face(side)
         val mid = Point((fx + side * b.width * 0.35f).toInt(), (fy - b.height * 0.35f).toInt())
         val tick = actT >= actNext
@@ -534,7 +535,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         actLie = Random.nextFloat() < 0.4f
         actA = when (name) { "tv" -> 270f + Random.nextFloat() * 28f - 14f; "lounge" -> 90f + Random.nextFloat() * 120f - 60f; "spin" -> if (Random.nextBoolean()) 1f else -1f; else -> Random.nextFloat() * 6f }
     }
-    private var leaving = false
+    private var leaving = false; private var seated = false
     private fun stopAct() { dropScene(); if (act.startsWith("own-")) company.end(nowMs()); act = ""; rig.stopGag(); rig.prop = ""; rig.bow = 0f; rig.headTurn = 0f; rig.hand = 0f; rig.fly = null; rig.purr = 0f; rig.headTilt = 0f; gaze = null
         if (climber != null) { climber = null; rig.crouch = 0f; rig.stretch = 0f; rig.shadow = 1f; climbEnd = nowMs(); vx = 0f; vy = 0f; stillFor = 0.2f }
     }

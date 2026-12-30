@@ -23,6 +23,8 @@ class Company(private val rnd: Random = Random.Default) {
         forced = false; visits++; began = now
         till = now + when (m) { "type" -> span(14, 28); "read" -> span(18, 34); "game" -> span(14, 28); "video" -> span(20, 38); "call" -> span(30, 55); else -> span(12, 24) }
     }
+    /** Дошёл до места: дорога не считается. */
+    fun arrived(now: Long) { till += (now - began).coerceIn(0L, 12_000L); began = now }
     /** Насиделся — пора размяться. */
     fun enough(now: Long) = now >= till
     /** Встал: сам насиделся или хозяин закончил. */

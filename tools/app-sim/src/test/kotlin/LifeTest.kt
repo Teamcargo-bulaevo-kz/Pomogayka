@@ -104,3 +104,20 @@ class MonkeyTest : Living() {
     }
 }
 
+
+/** Начали листать посреди любого занятия — доходит до уголка, а не садится там, где застали. */
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.LEGACY) @Config(sdk = [34], manifest = Config.NONE, qualifiers = PHONE)
+class CornerTest : Living() {
+    @Test fun corner() {
+        var bad = 0; var n = 0
+        for (k in 0 until 40) {
+            val p = Phone(); p.send(null); p.live(8f + k * 2.3f); var at = 0L; val b = p.brain!!; var before = ""
+            fun plan() = b.javaClass.getDeclaredMethod("getLastPlan").apply { isAccessible = true }.invoke(b) as String
+            var last = plan()
+            for (i in 0 until 1200) { if (i % 20 == 0) att(p).scroll(p.now); p.step(); if (at == 0L && p.get<String>(b, "attending") != "") { at = p.now; before = last }; if (at == 0L) last = plan(); if (at != 0L && p.now - at > 8000) break }
+            if (at != 0L) { n++; val q = p.params; val ok = q.y > 2607 * 0.6f && (q.x < 80 || q.x + q.width > 1233 - 80); if (!ok) { bad++; println("не дошёл: был занят «$before», теперь ${q.x},${q.y}, вместе «${p.get<String>(b, "attending")}»\n   " + p.journal().takeLast(4).joinToString("\n   ")) } }
+            p.service.onDestroy()
+        }
+        println("подсел $n раз, не дошёл $bad"); assertTrue("не дошёл до уголка: $bad из $n", bad == 0)
+    }
+}
