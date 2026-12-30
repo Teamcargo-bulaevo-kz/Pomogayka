@@ -397,7 +397,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
     /** Что делает — для друга; и ответ на его затеи. */
     private fun tell(b: Buddy) {
         val m = b.mate; m.x = fx; m.y = fy; m.asleep = sleeping || scene?.asleep == true; m.moving = rig.speed > 5f; m.carried = carried; m.busy = scene != null || nest != null || ball != null || climber != null; m.watching = act.startsWith("own-")
-        val i = b.takeInvite(); if (i == "" || m.busy || m.asleep || m.carried || m.watching || rig.busy) return
+        val i = b.takeInvite(); if (i == "" || pending != null || m.busy || m.asleep || m.carried || m.watching || rig.busy) return
         if (i == "tag") play(Need("tag"), true)
         else { stopAct(); face(b.x - fx); rig.expression = "surprised"; rig.impulse("startle"); actionLock = 1f; if (Random.nextFloat() < 0.6f) { pending = Need("tag"); pendingAuto = true; pendingAt = nowMs() + 900 } }
     }

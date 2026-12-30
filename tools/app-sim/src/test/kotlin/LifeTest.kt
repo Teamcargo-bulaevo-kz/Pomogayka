@@ -73,6 +73,12 @@ class VideoTest : Living() {
 @RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.LEGACY) @Config(sdk = [34], manifest = Config.NONE, qualifiers = PHONE)
 class ExtrasTest : Living() {
     @Test fun allExtras() = run("все дополнения, музыка", 30f, set = "f_sound f_memory f_growth f_care f_games f_outfit f_friend f_remind f_device".split(' ').associateWith { "1" }, limit = 130f) { p, t -> if (every(p, 6f)) p.touch(MotionEvent.ACTION_OUTSIDE, 0f, 0f) }
+    /** Попросили уложить, и в тот же миг друг зовёт в догонялки: просьба хозяина важнее. */
+    @Test fun askBeatsFriend() { val p = Phone(set = mapOf("f_friend" to "1", "f_care" to "1")); p.send(null); p.live(12f); var tries = 0
+        repeat(12) { val b = p.brain!!; if (p.get<Any?>(b, "scene") == null) { tries++; b.playFromButton("bed")
+                val f = com.teamcargo.pomogayka.rig.Buddy("cat", null, 300f, 900f, 200f) { floatArrayOf(0f, 0f, 1000f, 1800f) }; f.javaClass.getDeclaredField("invite").apply { isAccessible = true }.set(f, "tag"); b.tell(f)
+                p.live(12f); assertTrue("друг перебил просьбу", p.journal().count { it == "сценка: bed" } >= tries); p.touch(MotionEvent.ACTION_OUTSIDE, 0f, 0f); b.playFromButton("food") }; p.live(20f) }
+        assertTrue("ни разу не проверили", tries > 2) }
 }
 
 @RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.LEGACY) @Config(sdk = [34], manifest = Config.NONE, qualifiers = PHONE)

@@ -438,22 +438,24 @@ class FoxBrain(
         if (!playScene(Need(kind))) { wish = kind; wishUntil = tick() + 9_000 } else wish = ""
     }
     private var wish = ""; private var wishUntil = 0L
+    /** Хозяин уже попросил, но сценка ещё не началась: друг со своими догонялками подождёт. */
+    private val asked get() = wish != "" || scene == null && queue.any { it === sceneStep }
 
     /** Что делает — для друга. */
     fun tell(b: Buddy) {
         val m = b.mate; m.x = groundX; m.y = groundY; m.carried = mode == Mode.CARRY
-        m.asleep = sleeping || scene?.asleep == true; m.moving = view.art.speed > 5f; m.busy = scene != null || nest != null || mode != Mode.AUTO || (ball != null && wantsBall(tick())); m.watching = attending != ""
+        m.asleep = sleeping || scene?.asleep == true; m.moving = view.art.speed > 5f; m.busy = asked || scene != null || nest != null || mode != Mode.AUTO || (ball != null && wantsBall(tick())); m.watching = attending != ""
         when (b.takeInvite()) {
             "" -> {}
             "tag" -> tagWith(b)
-            else -> if (scene == null && !sleeping && attending == "" && mode == Mode.AUTO && nest == null && !touching && !view.rigBusy) {
+            else -> if (!asked && scene == null && !sleeping && attending == "" && mode == Mode.AUTO && nest == null && !touching && !view.rigBusy) {
                 // подразнили: вздрогнул, обернулся — и в погоню
                 interrupt(); queue += Step(900, onStart = { view.face(b.x - groundX); view.expression = "surprised"; view.rigImpulse("startle"); lookScreen(b.x, b.y - petW * 0.3f) })
                 if (Random.nextFloat() < 0.6f) queue += Step(0, onStart = { tagWith(b) }) else { queue += Step(1300, onStart = { view.expression = "annoyed"; view.rigImpulse("bat") }); queue += Step(200, onStart = { relax() }) }
             }
         }
     }
-    private fun tagWith(b: Buddy) { if (scene == null && !sleeping && attending == "" && !tired && energy > 0.2f) runScene("tag", true) { TagScene(groundX, groundY, petW.toFloat(), walkArea(), b) } }
+    private fun tagWith(b: Buddy) { if (!asked && scene == null && !sleeping && attending == "" && !tired && energy > 0.2f) runScene("tag", true) { TagScene(groundX, groundY, petW.toFloat(), walkArea(), b) } }
     val asleep get() = sleeping || scene?.asleep == true || nest?.sleep == true
     val inBasket get() = nest != null
 
