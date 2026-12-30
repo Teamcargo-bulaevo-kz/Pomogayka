@@ -239,7 +239,9 @@ def part_extras():
     start_lesson(6); check('таймер запускается', lesson()); shot('82_timer'); check('будильник стоит', PKG in sh(f'dumpsys alarm | grep -A3 "TIMER" | head -8') or 'TIMER' in sh('dumpsys alarm | grep pomogayka | head -20'))
     sh('input keyevent KEYCODE_HOME'); time.sleep(4); shot('83_two'); check('два окна: питомец и друг', 'pomogayka-friend' in sh('dumpsys window windows'))
     # таймер дозвонил, пока питомец на экране
-    sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); time.sleep(3); check('таймер: принёс записку', 'сценка: note' in journal()); time.sleep(4.5); shot('84_note')
+    sh('settings put global auto_time 0'); sh('date @$(($(date +%s) + 1530))'); t = time.time()      # сперва бросает своё занятие, на это уходит несколько секунд
+    while time.time() - t < 10 and 'сценка: note' not in journal(): time.sleep(.5)
+    check('таймер: принёс записку', 'сценка: note' in journal(), f'через {time.time()-t:.0f} с'); time.sleep(4.5); shot('84_note')
     # ...и пока он в корзинке
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3)
     start_lesson(3)
