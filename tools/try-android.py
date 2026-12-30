@@ -48,6 +48,9 @@ def pull(p, n): p.wait(); time.sleep(1); subprocess.run(['adb', 'pull', f'/sdcar
 
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])
 subprocess.run(['adb', 'install', '-r', '-g', 'app-release.apk'], check=True)
+# на медленном эмуляторе после загрузки зависают чужие программы, и сообщение «не отвечает» закрывает весь экран: прячем его, но кто завис — пишем в отчёт
+sh('settings put global hide_error_dialogs 1; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+say('экран перед началом:', sh('dumpsys window | grep -E "mCurrentFocus|Not Responding|Application Error" | sort -u | head -4'), '| зависали:', sh('logcat -d -b all | grep -o "ANR in [a-zA-Z0-9._]*" | sort | uniq -c'))
 sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow'); sh('logcat -c')
 
 def nodes():
@@ -313,6 +316,7 @@ def part_alive():
 
 try: globals()['part_' + PART]()
 except Exception as e: check('сценарий прошёл до конца', False, repr(e))
+hung = sh('logcat -d -b all | grep -o "ANR in [a-zA-Z0-9._]*" | sort | uniq -c'); say('зависали за время проверки:', hung or 'никто', '| в фокусе:', sh('dumpsys window | grep mCurrentFocus | head -1')); check('сам не завис', PKG not in hung)
 say('ЖУРНАЛ ПИТОМЦА'); [say('  >', l) for l in [l[6:] for l in sh('logcat -d -v time -s Pomogayka:I').splitlines() if 'заминка' not in l][-110:]]
 say('  > ввод:', sh('dumpsys input | grep -iE "pomogayka|FocusedWindow" | head -8'))
 c = sh('logcat -d -b crash,main | grep -E "FATAL EXCEPTION|AndroidRuntime|ANR in com.teamcargo" | head -40')
