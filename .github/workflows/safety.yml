@@ -1,0 +1,19 @@
+# Осмотр выложенного установщика: антивирус, сеть, что меняет в системе. Запускается словом [безопасность] в описании коммита.
+name: Безопасность
+on:
+  push:
+    branches: [ main, "claude/**" ]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[безопасность]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Скачать тот же файл, что и люди
+        shell: bash
+        run: curl -fsSL -o Pomogayka-Windows.exe "https://github.com/${{ github.repository }}/releases/latest/download/Pomogayka-Windows.exe"
+      - shell: pwsh
+        run: ./tools/safety-windows.ps1 Pomogayka-Windows.exe
