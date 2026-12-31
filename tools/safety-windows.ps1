@@ -32,15 +32,15 @@ function Snap {
   $s['программы на весь компьютер'] = Get-ChildItem 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' | ForEach-Object PSChildName
   return $s
 }
-function Diff($a, $b, $when) { foreach ($k in $a.Keys) { $new = @($b[$k] | Where-Object { $_ -and $_ -notin $a[$k] }); $mine = @($new | Where-Object { $_ -match 'pomog|помог|java|jna' })
-  Check "$when — ${k}: ничего от Помогайки" ($mine.Count -eq 0 -and ($k -notin 'файл hosts','корневые сертификаты','исключения антивируса','пользователи' -or $new.Count -eq 0)) $(if ($new.Count) { "(новое в системе: $(($new | Select-Object -First 5) -join '; '))" }) } }
+function Compare-Snap($a, $b, $when) { foreach ($k in $a.Keys) { $new = @($b[$k] | Where-Object { $_ -and $_ -notin $a[$k] }); $mine = @($new | Where-Object { $_ -match 'pomog|помог|java|jna' })
+  Check "$when — ${k}: ничего от Помогайки" ($mine.Count -eq 0 -and ($k -notin @('файл hosts','корневые сертификаты','исключения антивируса','пользователи') -or $new.Count -eq 0)) $(if ($new.Count) { "(новое в системе: $(($new | Select-Object -First 5) -join '; '))" }) } }
 $before = Snap
 
 # ---------- установка и жизнь под наблюдением
 $i = Start-Process $Exe -ArgumentList '/quiet','/norestart' -PassThru; $i.WaitForExit(120000) | Out-Null; Start-Sleep 4
 $app = "$env:LOCALAPPDATA\Pomogayka\Pomogayka.exe"; Check 'ставится в папку пользователя' (Test-Path $app) $app
 $r = Scan "$env:LOCALAPPDATA\Pomogayka"; Check 'антивирус: установленная программа чиста' ($r[0] -eq 0) "код $($r[0])"
-Diff $before (Snap) 'после установки'
+Compare-Snap $before (Snap) 'после установки'
 $all = Get-ChildItem "$env:LOCALAPPDATA\Pomogayka" -Recurse -Include *.exe,*.dll; $un = @($all | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }); Say "программных файлов: $($all.Count), без подписи: $($un.Count) ($(($un | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
 $pm = "$t\Procmon64.exe"; try { Invoke-WebRequest https://live.sysinternals.com/Procmon64.exe -OutFile $pm -UseBasicParsing; $sig = Get-AuthenticodeSignature $pm; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw 'подпись' } } catch { $pm = $null; Say "Process Monitor не скачался: $_" }
 if ($pm) { Start-Process $pm -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"$t\log.pml"; & $pm /WaitForIdle | Out-Null }
@@ -67,12 +67,13 @@ if ($pm) {
     $rd.Close(); Say "Process Monitor: событий программы $n; изменений — разных мест $($w.Count):"; Check 'Process Monitor увидел программу' ($n -gt 100)
     $w.Keys | Sort-Object | Select-Object -First 90 | ForEach-Object { Say "   $_  x$($w[$_])" }
   } else { Say 'журнал Process Monitor не сохранился' } }
-Diff $before (Snap) 'после работы'
+Compare-Snap $before (Snap) 'после работы'
 
 # ---------- удаление
 Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$env:LOCALAPPDATA\Pomogayka\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 3
-$u = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object DisplayName -like 'Pomogayka*'
-Check 'видна в списке «Приложения», чтобы удалить' ($null -ne $u) "$($u.DisplayName) $($u.DisplayVersion)"
+$u = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DisplayName') -like 'Pomogayka*' } | Select-Object -First 1
+Check 'видна в списке «Приложения», чтобы удалить' ($null -ne $u -and $u.GetValue('SystemComponent') -ne 1) $(if ($u) { "$($u.Name) | $($u.GetValue('DisplayName')) $($u.GetValue('DisplayVersion')) | $($u.GetValue('UninstallString'))" })
+if (-not $u) { Say "установщик Windows знает: $((Get-CimInstance Win32_Product | Where-Object Name -match 'pomog' | ForEach-Object { "$($_.Name) $($_.IdentifyingNumber) $($_.AssignmentType)" }) -join '; ')"; Say "нет в реестре; похожее: $((Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join '; ')" }
 if ($u) { $x = Start-Process msiexec -ArgumentList '/x',$u.PSChildName,'/quiet','/norestart' -PassThru -Wait; Start-Sleep 3; Check 'удаляется' ($x.ExitCode -eq 0) "код $($x.ExitCode)" }
 $left = @(Get-ChildItem "$env:LOCALAPPDATA\Pomogayka","$env:APPDATA\Pomogayka" -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-ChildItem "$env:USERPROFILE\Desktop","$env:PUBLIC\Desktop","$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -ErrorAction SilentlyContinue | Where-Object Name -match 'pomog' | ForEach-Object FullName)
 Check 'после удаления файлов не осталось' ($left.Count -eq 0) ($left -join '; ')
