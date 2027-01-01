@@ -24,6 +24,7 @@ enum class Habit(val key: String, val title: String, val about: String) {
     COMPANY("h_company", "Подходит посмотреть", "Печатаешь, листаешь, читаешь или смотришь видео — подойдёт, посмотрит, посидит рядом и пойдёт дальше."),
     FINGER("h_finger", "Бегает за пальцем", "Иногда мчится туда, где ты трогаешь экран, и балуется лапкой."),
     CLIMB("h_climb", "Лазает по экрану", "От скуки забирается на стенки и прыгает по кнопкам и карточкам."),
+    TOSS("h_toss", "Можно бросать", "Возьми на руки и отпусти на взмахе — полетит, отскочит от края и встанет на лапы."),
     TALK("h_talk", "Говорит", "Иногда над ним появляется облачко со словами.")
 }
 
@@ -69,6 +70,12 @@ class Options(val store: Store) {
         return Outfit(head.ifEmpty { if (night) "nightcap" else "" }, eyes, neck)
     }
 
+    /** Как зовут; пусто — ещё не назвали. */
+    var name: String get() = store.text("pet_name") ?: ""; set(v) = store.put("pet_name", v.replace(Regex("\\s+"), " ").trim().take(16).trim())
+    /** Во сколько раз больше обычного. */
+    var size: String get() = store.text("pet_size")?.takeIf { v -> SIZES.any { it.first == v } } ?: "m"; set(v) = store.put("pet_size", v)
+    val scale: Float get() = when (size) { "s" -> 0.75f; "l" -> 1.35f; else -> 1f }
+
     /** Кто второй. По умолчанию — не такой, как первый. */
     fun friend(pet: String): String = store.text("friend_pet")?.takeIf { it in PETS } ?: if (pet == "cat") "dog" else "cat"
     fun setFriend(id: String) = store.put("friend_pet", id)
@@ -81,6 +88,7 @@ class Options(val store: Store) {
     var lessonEnd: Long get() = store.text("r_lesson_end")?.toLongOrNull() ?: 0L; set(v) = store.put("r_lesson_end", v.toString())
 
     companion object {
+        val SIZES = listOf("s" to "маленький", "m" to "обычный", "l" to "большой")
         val PETS = listOf("fox", "cat", "dog")
         val WATER = listOf(30, 45, 60, 90, 120, 0)
         val BED = listOf("20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "")

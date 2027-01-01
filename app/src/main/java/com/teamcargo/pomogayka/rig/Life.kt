@@ -21,6 +21,7 @@ class Need(val kind: String, val icon: String = "", val text: String = "")
  * говорит, какую сценку показать. Всё, что выключено, здесь просто молчит.
  */
 class Life(val opt: Options, val mem: Memory) {
+    val album = Album(opt.store)
     private val needs = ArrayDeque<Need>()
     private fun need(n: Need) { if (needs.none { it.kind == n.kind && it.icon == n.icon }) needs += n }
     /** Очень важное (записка) будит спящего, остальное — нет. */
@@ -55,7 +56,7 @@ class Life(val opt: Options, val mem: Memory) {
         val text = when { h > 48f -> "Наконец-то! Я так скучал! 🧡"; mem.usual(Clock.at(now).hour) -> "Я знал, что ты сейчас придёшь! 🧡"; h > 12f -> "Доброго дня! Я скучал 🧡"; else -> "Ты вернулся! 🧡" }
         return Need(if (h > 10f) "joy!" else "joy", text = text)
     }
-    fun petted(fx: Float, fy: Float) { if (opt.on(Feature.MEMORY)) mem.petted(fx, fy) }
+    fun petted(fx: Float, fy: Float) { album.add(Sticker.PET); if (opt.on(Feature.MEMORY)) mem.petted(fx, fy) }
     /** Сильно трясли. */
     fun shaken(now: Long) { if (opt.on(Feature.MEMORY)) { mem.hurt(now); sulked = false } }
     val sulking get() = sulked && mem.hurtUntil > System.currentTimeMillis()
@@ -111,7 +112,8 @@ class Life(val opt: Options, val mem: Memory) {
     }
     /** Сценка кончилась или её прервали. */
     fun finished(s: Scene, now: Long) {
-        when (s) { is AskScene -> if (s.granted) ask(s.wish); is EatScene -> if (s.full) mem.fed = now; is BathScene -> if (s.clean) mem.washed = now; else -> {} }
+        when (s) { is AskScene -> if (s.granted) ask(s.wish); is EatScene -> if (s.full) { mem.fed = now; album.add(Sticker.FEED) }; is BathScene -> if (s.clean) { mem.washed = now; album.add(Sticker.BATH) }
+            is HideScene -> if (s.found > 0) album.add(Sticker.HIDE); is FetchScene -> if (s.brought) album.add(Sticker.FETCH); is TagScene -> if (s.done) album.add(Sticker.TAG); is BedScene -> if (s.slept) album.add(Sticker.SLEEP); else -> {} }
     }
 
     // ------------------------------------------------------------------ вид

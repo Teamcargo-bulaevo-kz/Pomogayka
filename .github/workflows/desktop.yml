@@ -34,6 +34,10 @@ jobs:
         continue-on-error: true
         shell: bash
         run: java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -jar desktop/build/libs/Pomogayka.jar --pace
+      - name: Включается и выключается ли запуск вместе с Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 "-Djpackage.app-path=C:\\Pomogayka\\Pomogayka.exe" -jar desktop/build/libs/Pomogayka.jar --autostart-check
       - name: Не мигает ли питомец на настоящем экране (Windows)
         if: runner.os == 'Windows'
         shell: bash

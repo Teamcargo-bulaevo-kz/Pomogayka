@@ -99,7 +99,9 @@ class Climber(
     /** Место, куда сейчас нельзя (оттуда отодвинули). */
     private val blocked: (Float, Float) -> Boolean = { _, _ -> false },
     /** Вместо лазанья показать один прикол из [Gags.ALL] и закончить. */
-    gag: String? = null
+    gag: String? = null,
+    /** Бросили: скорость (вправо, вниз), пикселей в секунду. Летит, отскакивает от краёв и приземляется на лапы. */
+    toss: FloatArray? = null
 ) {
     private class Move(val kind: String, val x: Float = 0f, val y: Float = 0f, val roll: Float = 0f, val bar: Bar? = null, val sec: Float = 0f, val v: Float = 0f, val name: String = "")
 
@@ -139,7 +141,31 @@ class Climber(
     private var lost = 0
     private var wantAt = Float.NaN
 
-    init { if (gag != null) { left = 0; show(gag) } }
+    private var flyX = 0f; private var flyY = 0f; private var spare = 0f; private var aloft = 0f; private var downAt = 0f; private var downY = 0f; private var downX = 0f; private var hard = false
+    init {
+        if (toss != null) { left = 0; flyX = toss[0]; flyY = toss[1]; val s = hypot(flyX, flyY); val top = size * 12f; if (s > top) { flyX *= top / s; flyY *= top / s }; queue += Move("toss") }
+        else if (gag != null) { left = 0; show(gag) }
+    }
+
+    // ---- полёт ----
+    /** Стоит выше земли: на окне, кнопке, карточке. */
+    val onShelf get() = bar?.let { !it.vertical && it.at < stand[3] - size * 0.4f } ?: false
+    /** Сколько раз отскочил от краёв. */
+    var bounces = 0; private set
+
+    /** Кусочек полёта; true — коснулся земли или полоски. Всё время одинаковыми шагами, чтобы на медленном телефоне летел так же. */
+    private fun fly(h: Float): Boolean {
+        aloft += h; flyY += size * 13f * h; flyX *= 1f - 0.3f * h
+        val was = y; x += flyX * h; y += flyY * h
+        if (x < stand[0] && flyX < 0f || x > stand[2] && flyX > 0f) { flyX *= -0.55f; flyY = min(flyY, -size * 0.8f); bounces++; impulse = "startle" }
+        if (y < stand[1] && flyY < 0f) flyY *= -0.25f
+        if (flyY <= 0f) return false
+        // на полоску под лапами — если уже летит вниз и не в самый момент броска
+        val b = if (aloft < 0.12f) null else bars.filter { !it.vertical && it.at > was && it.at <= y }.mapNotNull { q -> spot(q, x)?.takeIf { abs(it - x) < size * 0.3f }?.let { q to it } }.minByOrNull { it.first.at }
+        if (b == null && y < stand[3]) return false
+        bar = b?.first; downY = b?.first?.at ?: stand[3]; downX = b?.second ?: clampX(x); hard = flyY > size * 8f
+        return true
+    }
 
     /** Прикол с места, где стоит. */
     private fun show(gag: String) {
@@ -414,6 +440,7 @@ class Climber(
             "airrun" -> { pose = "walk"; face = "excited"; air = true; bar = null; wantAt = Float.NaN }
             "hover" -> { pose = "walk"; face = "excited"; air = true }
             "drop" -> { face = "surprised"; air = true; heading = 90f }
+            "toss" -> { air = true; bar = null; wantAt = Float.NaN; face = if (hypot(flyX, flyY) > size * 8f) "surprised" else "excited"; heading = if (flyX > size * 0.8f) 0f else if (flyX < -size * 0.8f) 180f else 90f }
             "cue" -> impulse = m.name
             "wiggle" -> { face = "excited"; lookX = m.x; lookY = m.y; if (abs(m.x - x) > 4f) heading = if (m.x > x) 0f else 180f }
             "creep" -> { pose = "walk"; face = "curious"; if (abs(m.x - x) > 1f) heading = if (m.x > x) 0f else 180f }
@@ -465,6 +492,26 @@ class Climber(
             val u = smooth(t / m.sec); y = y0 + (m.y - y0) * u; crouch = 0.4f; t >= m.sec
         }
         "slip", "cue" -> true
+        "toss" -> if (downAt == 0f) {
+            spare += dt; var down = false
+            while (spare >= 1f / 120f && !down) { spare -= 1f / 120f; down = fly(1f / 120f) }
+            // нос смотрит туда, куда летит; перед землёй выравнивается и тянет к ней лапы
+            val d = if (heading == 90f) 0f else if (flyX >= 0f) 1f else -1f
+            if (d != 0f) heading = if (d > 0f) 0f else 180f
+            val near = smooth((stand[3] - y) / (size * 1.1f))
+            val want = d * Math.toDegrees(kotlin.math.atan2(flyY, abs(flyX) + size * 2f).toDouble()).toFloat().coerceIn(-42f, 42f) * near
+            roll += (want - roll) * (1f - exp(-9f * dt)); stretch = 0.5f; speed = 0f
+            if (bounces > 0) face = "surprised"
+            if (down) { downAt = t; x0 = x; y0 = downY; y = if (bar == null && y > downY + size * 0.3f) y else downY; y0 = y; r0 = roll; stretch = 0f; air = false; impulse = "land" }
+            false
+        } else {   // приземлился: присел, выпрямился
+            val u = t - downAt; val k = smooth(u / 0.14f)
+            roll = r0 * (1f - k); x = x0 + (downX - x0) * k; y = y0 + (downY - y0) * k
+            crouch = smooth(u / 0.06f) * (1f - smooth((u - 0.12f) / 0.3f))
+            val o = u > 0.45f
+            if (o) { roll = 0f; x = downX; y = downY; face = "happy"; if (hard || bounces > 0) queue += Move("cue", name = "shake"); queue += Move("sit", sec = if (hard) 1.9f else 1.1f); queue += Move("end") }
+            o
+        }
         "wiggle" -> { crouch = 0.95f * smooth(t / 0.2f); roll = 2.2f * sin(t * 24f) * smooth((t - 0.2f) / 0.1f); val o = t >= m.sec; if (o) roll = 0f; o }      // виляет попой перед прыжком
         "skid" -> {   // тормозит: присел и едет по инерции
             val u = min(1f, t * m.v / (2f * max(1f, abs(m.x - x0)))); x = x0 + (m.x - x0) * (1f - (1f - u) * (1f - u)); crouch = 0.75f * smooth(t / 0.1f); speed = 0f; u >= 1f

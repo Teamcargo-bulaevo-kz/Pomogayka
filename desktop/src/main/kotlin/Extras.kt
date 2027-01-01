@@ -122,6 +122,39 @@ object Battery {
     } catch (_: Throwable) { null }
 }
 
+/**
+ * Запуск вместе с Windows: одна строчка в настройках самого пользователя (HKCU\\…\\Run), которую видно и в Диспетчере задач.
+ * Появляется, только если включить переключатель; выключил — исчезает.
+ */
+object Autostart {
+    private interface Reg : Library {
+        fun RegSetKeyValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString, type: Int, data: com.sun.jna.WString, bytes: Int): Int
+        fun RegDeleteKeyValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString): Int
+        fun RegGetValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString, flags: Int, type: com.sun.jna.Pointer?, data: com.sun.jna.Pointer?, bytes: com.sun.jna.ptr.IntByReference): Int
+    }
+    private fun w(s: String) = com.sun.jna.WString(s)
+    private val user = com.sun.jna.Pointer.createConstant(0xFFFFFFFF80000001uL.toLong())      // HKEY_CURRENT_USER
+    private const val PATH = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; private const val NAME = "Pomogayka"
+    private val reg by lazy { if ("windows" in System.getProperty("os.name").lowercase()) try { Native.load("advapi32", Reg::class.java) } catch (_: Throwable) { null } else null }
+    /** Где лежит сама программа; нет — запущена не из установленной, включать нечего. */
+    private val exe: String? get() = System.getProperty("jpackage.app-path")
+    val can get() = exe != null && reg != null
+    var on: Boolean
+        get() = try { reg?.RegGetValueW(user, w(PATH), w(NAME), 2, null, null, com.sun.jna.ptr.IntByReference()) == 0 } catch (_: Throwable) { false }
+        set(v) { try { val e = exe ?: return; val line = "\"$e\""; if (v) reg?.RegSetKeyValueW(user, w(PATH), w(NAME), 1, w(line), (line.length + 1) * 2) else reg?.RegDeleteKeyValueW(user, w(PATH), w(NAME)) } catch (_: Throwable) {} }
+    /** Проверка: включается, выключается и возвращает как было. */
+    fun check(): Boolean { val was = on; on = true; val a = on; on = false; val b = !on; if (was) on = true; println("автозапуск: можно $can, включился $a, выключился $b"); return can && a && b }
+}
+
+/** Кружок наклейки: открыта или ещё нет. */
+class Dot(private val on: Boolean) : Icon {
+    override fun getIconWidth() = 18; override fun getIconHeight() = 18
+    override fun paintIcon(c: Component, g0: Graphics, x: Int, y: Int) {
+        val g = g0.create() as Graphics2D; g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = if (on) Color(247, 149, 63) else Color(222, 216, 208); g.fillOval(x, y, 18, 18)
+        if (on) { g.color = Color.WHITE; g.stroke = BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.drawPolyline(intArrayOf(x + 5, x + 8, x + 13), intArrayOf(y + 9, y + 12, y + 6), 3) }; g.dispose()
+    }
+}
+
 /** Переключатель вместо галочки: сразу видно, включено или нет. */
 class SwitchIcon(private val on: Boolean, private val h: Int = 22) : Icon {
     override fun getIconWidth() = h * 2; override fun getIconHeight() = h
@@ -193,7 +226,12 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
                 for (part in Coat.list(shown).chunked(3)) coats.add(left(*part.map { c -> Chip(c.title, Color(if (c.furLight == 0) 0xF27F2A else c.furLight)).apply { addActionListener { fox.setCoat(c.id); refresh() } }.also { marks += c.id to it } }.toTypedArray())); coats.revalidate(); coats.repaint() }
             val now = Coat.of(shown, prefs.get(Coat.key(shown), null)).id; marks.forEach { (id, b) -> b.isSelected = id == now }
         }
+        val name = JTextField(opt.name, 14).apply { addActionListener { fox.rename(text); text = opt.name }; addFocusListener(object : java.awt.event.FocusAdapter() { override fun focusLost(e: java.awt.event.FocusEvent) { fox.rename(text); text = opt.name } }) }
+        root.add(left(JLabel("Как зовут"), name, button("Готово") { fox.rename(name.text); name.text = opt.name }))
+        root.add(pick("Размер", Options.SIZES, { opt.size }) { fox.setSize(it) })
         root.add(left(button("Погладить") { fox.petHim() }, button("Клубок") { if (fox.ball == null) fox.throwBall() else fox.removeBall() }, button("Прикол") { fox.prank() }, button("Полазить") { fox.climb() }))
+
+        if (Autostart.can) { root.add(Box.createVerticalStrut(8)); root.add(switch("Запускаться вместе с компьютером", { Autostart.on }) { Autostart.on = it }); root.add(about("Включишь компьютер — питомец сам вылезет из корзинки.")) }
 
         root.add(head("Как себя ведёт"))
         for (h in Habit.entries) { root.add(switch(h.title.replace("пальцем", "курсором"), { opt.on(h) }) { opt.set(h, it) }); root.add(about(h.about.replace("туда, где ты трогаешь экран", "за мышкой").replace("кнопкам и карточкам", "краям окон"))) }
@@ -207,6 +245,10 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
             root.add(Box.createVerticalStrut(8)); root.add(switch(f.title.replace("телефон", "компьютер"), { opt.on(f) }, set = set))
             root.add(about(f.about.replace(", перерыв", "").replace("видео, музыка или звонок", "видео или музыка").replace(", ночь и перемену погоды", " и ночь"))); root.add(box)
         }
+        root.add(head("Альбом открытий")); val album = fox.life.album
+        root.add(left(note { if (album.count == Sticker.entries.size) "Собраны все наклейки — ты лучший друг!" else "Открыто ${album.count} из ${Sticker.entries.size}. Играй с питомцем — появятся новые." }))
+        for (s in Sticker.entries) { val l = JLabel().apply { alignmentX = 0f; border = BorderFactory.createEmptyBorder(3, 6, 3, 0) }; root.add(l)
+            fresh += { val has = album.has(s); l.icon = Dot(has); l.iconTextGap = 10; l.text = "<html><div style='width:350px'>" + (if (has) "<b>${s.title}</b>" else "<span style='color:#6b645c'>${s.title} — ${s.hint}</span>") + "</div></html>" } }
         refresh()
         win.contentPane = JScrollPane(root).apply { verticalScrollBar.unitIncrement = 18; horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER }
         win.setSize(520, min(760, screenBounds().height - 60)); win.setLocationRelativeTo(null); win.defaultCloseOperation = JFrame.HIDE_ON_CLOSE

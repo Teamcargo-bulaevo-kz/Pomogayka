@@ -19,6 +19,7 @@ import com.teamcargo.pomogayka.rig.Buddy
 import com.teamcargo.pomogayka.rig.DrawnFox
 import com.teamcargo.pomogayka.rig.Feature
 import com.teamcargo.pomogayka.rig.FetchScene
+import com.teamcargo.pomogayka.rig.Sticker
 import com.teamcargo.pomogayka.rig.Life
 import com.teamcargo.pomogayka.rig.Need
 import com.teamcargo.pomogayka.rig.Place
@@ -309,7 +310,7 @@ class FoxBrain(
         interrupt(); sleeping = false; view.showZ = false; view.roll = 0f; pendingTapAt = -1
         takeBall(); placeBasket(); if (!b.shown) b.show()
         nest = NestShow(false, x, y, b.x, b.y, petW.toFloat())
-        onNest(true)
+        onNest(true); life?.album?.add(Sticker.SLEEP)
     }
 
     /** Позвать обратно. Если он и так гуляет — поздоровается. */
@@ -479,7 +480,7 @@ class FoxBrain(
         if (attending != "" || (scene != null && !sceneAuto) || mode != Mode.AUTO || touching || sleeping || tired || nest != null || view.rigBusy || (now - climbAt < 400 && scene == null) || now < avoidUntil || !view.cartoon) return
         val m = att.mode(now)
         if (!company.wants(m, now) || !habit(Habit.COMPANY) || MainActivity.yard != null || (ball != null && !ownBall && wantsBall(now)) || queue.any { it === sceneStep }) return
-        company.begin(m, now); if (ownBall) takeBall()
+        company.begin(m, now); life?.album?.company(m); if (ownBall) takeBall()
         if (company.style == "peek" && now > stayUntil && peek(m)) return
         interrupt(); planAttend(m)
     }
@@ -1165,18 +1166,18 @@ class FoxBrain(
     /** Скучно — лазает по каркасу экрана: по краям, а если разрешено видеть полоски — по кнопкам, карточкам и полям. */
     private fun planClimb() = climbOrGag(null)
 
-    private fun climbOrGag(gag: String?) {
+    private fun climbOrGag(gag: String?, toss: FloatArray? = null) {
         awareness.refreshBars()
-        if (gag == null) queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
+        if (gag == null && toss == null) queue += Step(700, onStart = { view.setFrame("idle"); view.expression = "curious"; view.rigImpulse("bulb"); lookScreen(foxCX + rndF(-2f, 2f) * petW, foxCY - petW * 2f) })
         var c: Climber? = null
-        var last = 0L; var askAt = 0L; var seen = 0; var climbStart = 0L; val stand = if (gag != null && MainActivity.yard != null) walkArea() else null
+        var last = 0L; var askAt = 0L; var seen = 0; var climbStart = 0L; val stand = if ((gag != null || toss != null) && MainActivity.yard != null) walkArea() else null
         val foot = petH - PetAvatarView.GROUND * petW
         lateinit var me: Step
         me = Step(600_000L, onStart = {
             resetPose(); climbStart = tick()
             seen = awareness.barsVersion
             val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
-            c = Climber(x + petW / 2f, y + foot, petW.toFloat(), screenBars(), stand ?: floatArrayOf(petW / 2f, minY + foot, w - petW / 2f, maxY + foot), floatArrayOf(0f, 0f, w, h), gag = gag,
+            c = Climber(x + petW / 2f, y + foot, petW.toFloat(), screenBars(), stand ?: floatArrayOf(petW / 2f, minY + foot, w - petW / 2f, maxY + foot), floatArrayOf(0f, 0f, w, h), gag = gag, toss = toss,
                 blocked = { px, py -> tick() < avoidUntil && hypot(px - petW / 2f - avoidX, py - foot - avoidY) < petW * 1.5f })
             last = tick(); askAt = last
         }, onUpdate = { _ ->
@@ -1187,7 +1188,7 @@ class FoxBrain(
                 if (now - climbStart > 45_000) q.enough()
                 if (awareness.barsVersion != seen) { seen = awareness.barsVersion; q.refresh(screenBars()) }
                 // палец на нём — замирает и ждёт, что будет
-                if (!touching) q.update((now - last) / 1000f)
+                if (!touching || toss != null) q.update((now - last) / 1000f)
                 last = now
                 x = q.x - petW / 2f; y = q.y - foot
                 view.roll = q.roll; view.climbHeading = q.heading; view.climbSpeed = if (touching) 0f else q.speed; view.airborne = q.air
@@ -1198,6 +1199,8 @@ class FoxBrain(
                 q.takeImpulse()?.let { if (it == "land") { if (abs(q.roll) < 20f) view.puff() } else view.rigImpulse(it) }
             } else {
                 me.ms = 0
+                if (q != null && toss != null) { life?.album?.landed(q.bounces, q.onShelf); speak(listOf("Ещё! Ещё! 🚀", "Ух, вот это полёт!", "Я лечу-у-у!").random(), 0.5f) }
+                else if (q != null && gag != null) life?.album?.gag(gag) else if (q != null && now - climbStart > 3_000) life?.album?.add(Sticker.CLIMB)
                 val h = view.climbHeading
                 resetPose(); view.crouch = 0f; view.stretch = 0f
                 if (!h.isNaN() && h != 90f) view.face(if (h < 90f || h > 270f) 1f else -1f)
@@ -1537,7 +1540,7 @@ class FoxBrain(
         queue += Step(0, onStart = { view.expression = "excited"; view.lookAtUser() })
         queue += wave()
         queue += wagBurst(2000, 16f)
-        queue += Step(0, onStart = { speak(if (awayMs > 60 * 60_000L) "Ты вернулся! Я скучал 🧡" else "Привет! 🐾", 0.6f) })
+        queue += Step(0, onStart = { speak(if (awayMs > 60 * 60_000L) "Ты вернулся! Я скучал 🧡" else if (life?.opt?.name.isNullOrEmpty()) "Привет! 🐾" else "Привет! Я ${life?.opt?.name} 🐾", 0.6f) })
     }
 
     /** Напоминание о перерыве: лисёнок устал. */
@@ -1861,6 +1864,7 @@ class FoxBrain(
 
     /** Дать клубок. */
     fun giveBall() {
+        life?.album?.add(Sticker.BALL)
         if (nest != null) { call(); return }
         ownBall = false; ballRounds = 0
         if (ball != null) { ballBoredUntil = 0L; ball?.kick(view.facing * 500f * density, 0f); return }
@@ -1963,7 +1967,7 @@ class FoxBrain(
         if (shakeE > 90f) shakeHard += dt else shakeHard = max(0f, shakeHard - dt * 0.4f)
         if (shakeE in 4f..45f) gentle += dt else gentle = max(0f, gentle - dt * 2f)
         view.purr = if (gentle > 0.8f && shakeHard < 0.2f) 1f else 0f
-        if (view.purr > 0f) view.expression = "content"
+        if (view.purr > 0f) { view.expression = "content"; life?.album?.add(Sticker.SWING) }
         if (shakeHard > 0.6f) { view.expression = null; if (!view.rigBusy) view.rigImpulse("dizzy") }
         swingV += (-60f * swing - 7f * swingV - ax * 0.0025f) * dt
         swing = (swing + swingV * dt).coerceIn(-28f, 28f)
@@ -1981,6 +1985,10 @@ class FoxBrain(
         queue.clear()
         if (hypot(x - originX, y - originY) > petW * 1.2f) keepAway()     // переставили — на старое место не бежит
         view.purr = 0f
+        if (view.cartoon && habit(Habit.TOSS) && shakeHard <= 1.0f && hypot(carryVX, carryVY) > petW * 5f) {      // отпустили на взмахе — полетел
+            log("бросили: ${carryVX.toInt()},${carryVY.toInt()}"); view.stretch = 0f; view.targetTilt = 0f; view.lift = 0f; affection += 0.005f; boredom = (boredom - 0.2f).coerceAtLeast(0f)
+            climbOrGag(null, floatArrayOf(carryVX, carryVY)); return
+        }
         if (view.rigged && shakeHard > 1.0f) {
             life?.shaken(wall())
             // перестарались: плюх — и в обморок, потом очнётся и отряхнётся

@@ -22,12 +22,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.view.ViewGroup
+import com.teamcargo.pomogayka.rig.Album
 import com.teamcargo.pomogayka.rig.Coat
 import com.teamcargo.pomogayka.rig.Feature
 import com.teamcargo.pomogayka.rig.Habit
 import com.teamcargo.pomogayka.rig.Memory
 import com.teamcargo.pomogayka.rig.Options
 import com.teamcargo.pomogayka.rig.Outfit
+import com.teamcargo.pomogayka.rig.Sticker
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pet_prefs", MODE_PRIVATE) }
@@ -83,6 +85,11 @@ class MainActivity : Activity() {
 
         extras(root)
 
+        val album = card(root, "Альбом открытий", "album"); val found = label("", 14f, cText); album.addView(found)
+        val stickers = Sticker.entries.map { s -> s to label("", 14f, cHint, top = 8).also { album.addView(it) } }
+        fresh += { val a = Album(PrefStore(prefs)); found.text = if (a.count == stickers.size) "Собраны все наклейки — ты лучший друг!" else "Открыто ${a.count} из ${stickers.size}. Играй с питомцем — появятся новые."
+            for ((s, v) in stickers) { val has = a.has(s); v.text = if (has) "${s.icon}  ${s.title}" else "🔒  ${s.title} — ${s.hint}"; v.setTextColor(if (has) cText else cHint) } }
+
         val lines = card(root, "Видеть кнопки и чем ты занят", "lines")
         lines.addView(label("Без разрешения он лазает только по краям экрана и догадывается о твоих делах по частоте касаний. Если включить «Помогайка: лазанье по экрану» в специальных возможностях, увидит края кнопок, карточек и полей и точно поймёт, когда ты печатаешь, листаешь, читаешь или играешь. " +
             "Берутся только прямоугольники, место нажатия, сам факт печати или прокрутки и какого рода программа открыта — буквы, тексты и пароли не читаются, интернета у приложения нет.", 13f, cHint))
@@ -109,6 +116,7 @@ class MainActivity : Activity() {
             "• Быстро смахни его в сторону — поймёт и секунд 5–10 туда не полезет.\n" +
             "• Веди пальцем от него подальше — побежит догонять.\n" +
             "• Долгое нажатие — взять на руки. Покачай — мурлычет, потряси сильно — закружится голова.\n" +
+            "• Взял на руки и отпустил на взмахе — полетит, отскочит от края и встанет на лапы.\n" +
             "• Дважды тапни — достанет клубок, ещё раз дважды — уберёт. Клубок можно бросать, а чтобы убрать — перетащи в кружок внизу.\n" +
             "• Взял на руки — внизу появится корзинка. Опусти его туда: уснёт и через 15 секунд пропадёт.\n" +
             "• Включать и выключать можно прямо из шторки: добавь кнопку «Помогайка» в быстрые настройки (карандаш в шторке).\n" +
@@ -130,8 +138,16 @@ class MainActivity : Activity() {
             button(title, accent = id == pet) { if (id != pet) { prefs.edit().putString("pet", id).apply(); fillPet(); restartAssistant(); refresh() } }.apply { textSize = 15f; setPadding(dp(2), dp(10), dp(2), dp(10)) } }.toTypedArray()))
         petCard.addView(choiceOf("Окрас", Coat.list(pet).map { it.id to it.title }, { Coat.of(pet, prefs.getString(Coat.key(pet), null)).id }, { id -> 0xFF000000.toInt() or Coat.of(pet, id).furLight.let { if (it == 0) 0xF27F2A else it } }) {
             prefs.edit().putString(Coat.key(pet), it).apply(); if (photo) restartAssistant(); refresh() })
+        petCard.addView(nameRow())
+        petCard.addView(choiceOf("Размер", Options.SIZES, { opt.size }) { if (it != opt.size) { opt.size = it; restartAssistant() } })
         if (pet == "fox") petCard.addView(choiceOf("Вид", listOf("cartoon" to "мультяшный", "photo" to "пушистый (прежний)"), { if (photo) "photo" else "cartoon" }) { prefs.edit().putString("fox_style", it).apply(); restartAssistant() })
     }
+    /** Имя: нажал — написал. */
+    private fun nameRow(): View = button("") {
+        val edit = android.widget.EditText(this).apply { setText(opt.name); hint = "Например, Рыжик"; isSingleLine = true; filters = arrayOf(android.text.InputFilter.LengthFilter(16)); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS; setSelection(text.length) }
+        val box = android.widget.FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(edit) }
+        android.app.AlertDialog.Builder(this).setTitle("Как его зовут?").setView(box).setPositiveButton("Готово") { _, _ -> opt.name = edit.text.toString(); refresh() }.setNegativeButton("Отмена", null).show()
+    }.also { b -> fresh += { b.text = if (opt.name == "") "✏️  Дать имя" else "✏️  ${opt.name}" }; spaced(b) }
     private val photo get() = pet == "fox" && prefs.getString("fox_style", "cartoon") == "photo"
 
     // ---------------------------------------------------------------- дополнения
@@ -193,7 +209,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         for (f in fresh) f()
         val on = Power.on(this); if (master.isChecked != on) master.isChecked = on
-        status.text = if (!Power.allowed(this)) "Нужно одно разрешение" else if (on) "Гуляет по экрану" else "Спит в корзинке"
+        val n = opt.name; status.text = if (!Power.allowed(this)) "Нужно одно разрешение" else (if (n == "") "" else "$n ") + if (on) (if (n == "") "Гуляет по экрану" else "гуляет по экрану") else if (n == "") "Спит в корзинке" else "спит в корзинке"
         yardView.pet(pet, prefs.getString(Coat.key(pet), null)); yardView.sleeper = !on
         // чего не хватает — сразу сверху, а если всё есть, место не занимает
         allow.removeAllViews()

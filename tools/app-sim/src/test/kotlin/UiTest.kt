@@ -34,7 +34,7 @@ class UiTest {
         assertNotNull(MainActivity.yard); val sw = all(a.window.decorView).filterIsInstance<Switch>(); assertEquals(10, sw.count { it.isShown || it.contentDescription == "Питомец на экране" })
         // главный выключатель зовёт питомца
         sw.first { it.contentDescription == "Питомец на экране" }.performClick(); val i = shadowOf(a).nextStartedService; assertEquals(FloatingAssistantService.CALL, i?.action); assertTrue(Power.on(a)) }
-    @Test fun on() { val a = open(true, "ui_open_habits" to true, "ui_open_lines" to true, "ui_open_live" to true, "ui_open_help" to true, "pet" to "cat"); save(a.window.decorView, "3_on")
+    @Test fun on() { val a = open(true, "ui_open_habits" to true, "ui_open_lines" to true, "ui_open_live" to true, "ui_open_help" to true, "ui_open_album" to true, "pet_name" to "Мурзик", "album" to "PET,FLY,BALL", "pet" to "cat"); save(a.window.decorView, "3_on")
         val v = all(a.window.decorView); val b = v.filterIsInstance<android.widget.Button>(); b.first { it.text == "Включить всё" }.performClick()
         val o = com.teamcargo.pomogayka.rig.Options(PrefStore(a.getSharedPreferences("pet_prefs", 0))); assertTrue(com.teamcargo.pomogayka.rig.Feature.entries.all { o.on(it) })
         all(a.window.decorView).filterIsInstance<android.widget.LinearLayout>().filter { it.isClickable && it.childCount == 2 && it.getChildAt(0) is android.widget.TextView }.forEach { it.performClick() }

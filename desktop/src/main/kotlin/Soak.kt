@@ -17,6 +17,7 @@ fun lifeTest(minutes: Float, what: String, pet: String) {
         for (i in 0 until (minutes * 60 / dt).toInt()) {
             now += 40
             if (w == "mouse") { if (rest > 0) rest-- else { val dx = tx - m.x; val dy = ty - m.y; if (dx * dx + dy * dy < 900) { tx = b.x + Random.nextInt(b.width); ty = b.y + Random.nextInt(b.height); rest = Random.nextInt(10, 120) } else m.translate(dx / 8 + Integer.signum(dx), dy / 8 + Integer.signum(dy)) } }
+            if (i % 9000 == 8999) fox.setSize(listOf("s", "m", "l").random())      // раз в шесть минут другого размера
             fox.update(dt); val s = fox.doing()
             if (s != name) { if (LOG && name != "") println("   %-14s %.0f с".format(name, len)); name = s; len = 0f; n++ }; len += dt; sum[s] = (sum[s] ?: 0f) + dt; if (len > top) { top = len; topName = s }
         }

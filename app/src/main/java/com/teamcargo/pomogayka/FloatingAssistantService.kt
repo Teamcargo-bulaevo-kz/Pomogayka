@@ -148,6 +148,7 @@ class FloatingAssistantService : Service() {
 
     /** Переключатели действуют сразу, без перезапуска. */
     private val onOption = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "pet_name") handler.post { val n = opt.name; if (bubble != null) { startAsForeground(); if (n != "") showMessage("Теперь я — $n! 🧡", 3000L) } }
         if (key == "fox_char") handler.post { brain?.newCharacter() }
         if (key != null && key.endsWith("_coat")) handler.post { val v = bubble; val p = prefs.getString("pet", "fox") ?: "fox"; if (v != null && v.cartoon && key == com.teamcargo.pomogayka.rig.Coat.key(p)) { v.art.setPet(p, prefs.getString(key, null)); brain?.playOnce("hello") } }
         if (key == null || key.startsWith("f_") || key.startsWith("o_") || key == "friend_pet" || key == "m_born") handler.post { if (bubble != null) applyOptions() }
@@ -347,7 +348,7 @@ class FloatingAssistantService : Service() {
         val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 21, call, f) else PendingIntent.getService(this, 21, call, f)
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka_call") else Notification.Builder(this)
         val who = when (prefs.getString("pet", "fox")) { "cat" -> "Котик"; "dog" -> "Собачка"; else -> "Лисёнок" }
-        nm.notify(SLEEPING, b.setSmallIcon(R.drawable.ic_paw).setContentTitle("$who спит в корзинке 💤").setContentText("Нажми, чтобы позвать").setContentIntent(pi)
+        nm.notify(SLEEPING, b.setSmallIcon(R.drawable.ic_paw).setContentTitle("${opt.name.ifEmpty { who }} спит в корзинке 💤").setContentText("Нажми, чтобы позвать").setContentIntent(pi)
             .setOngoing(true).setShowWhen(false).addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Позвать", pi).build()).build())
         @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
@@ -411,7 +412,7 @@ class FloatingAssistantService : Service() {
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("pomogayka", "Помогайка", NotificationManager.IMPORTANCE_MIN))
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "pomogayka") else Notification.Builder(this)
-        startForeground(1, builder.setSmallIcon(R.drawable.ic_paw).setContentTitle("Помогайка активна").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
+        startForeground(1, builder.setSmallIcon(R.drawable.ic_paw).setContentTitle(if (opt.name == "") "Помогайка активна" else "${opt.name} гуляет по экрану").setContentText("Твой маленький спутник рядом").setContentIntent(openApp).setOngoing(true)
             .addAction(command(13, "В корзинку", BASKET)).addAction(command(11, "Погладить", PET)).addAction(command(12, "Клубок", BALL_SWITCH)).build())
     }
 
@@ -421,7 +422,7 @@ class FloatingAssistantService : Service() {
         if (bubble != null) return
         val pet = getSharedPreferences("pet_prefs", MODE_PRIVATE).getString("pet", "fox") ?: "fox"
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        petW = (resources.displayMetrics.density * 96).toInt()
+        petW = (resources.displayMetrics.density * 96 * opt.scale).toInt()
         petH = (petW * PetAvatarView.HEIGHT_RATIO).toInt()
         params = WindowManager.LayoutParams(petW, petH, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -494,6 +495,7 @@ class FloatingAssistantService : Service() {
             prefs.registerOnSharedPreferenceChangeListener(onOption)
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             applyOptions(); setAlarm(this)
+            life.album.onNew = { s -> handler.postDelayed({ if (bubble != null && opt.on(com.teamcargo.pomogayka.rig.Habit.TALK)) showMessage("${s.icon} Новая наклейка: «${s.title}»", 3200L) }, 900L) }
             ScreenLinesService.onApp = { kind -> brain?.att?.open(kind, android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onKey = { brain?.att?.key(android.os.SystemClock.uptimeMillis()) }
             ScreenLinesService.onScroll = { brain?.att?.scroll(android.os.SystemClock.uptimeMillis()) }
