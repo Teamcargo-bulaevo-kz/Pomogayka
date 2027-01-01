@@ -44,8 +44,13 @@ jobs:
           "$APP" & sleep 20; tasklist | grep -i pomogayka
       - uses: actions/upload-artifact@v4
         with: { name: release-windows, path: Pomogayka-Windows.exe }
+  safety:
+    needs: windows
+    permissions: { contents: read }
+    uses: ./.github/workflows/safety.yml
+    with: { artifact: release-windows }
   publish:
-    needs: [ android, windows ]
+    needs: [ android, windows, safety ]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -61,6 +66,18 @@ jobs:
           - 📱 **Телефон Android** — `Pomogayka-Android.apk`. Скачай на телефон и открой. Если стоит прежняя версия и телефон не хочет обновлять — сначала удали её.
 
           Файлы «Source code» не нужны: GitHub добавляет их сам, это исходный код.
+          TXT
+          cat >> notes.md <<TXT
+
+          ## Что нового
+
+          - Питомца можно **бросить**: возьми на руки и отпусти на взмахе — полетит, отскочит от края и встанет на лапы.
+          - Можно дать ему **имя** и выбрать **размер**.
+          - **Альбом открытий**: 16 наклеек за ваши совместные игры.
+          - На компьютере — запуск вместе с Windows (выключен, пока не включишь).
+          - «Кино вместе» срабатывает, даже если он лазает по экрану.
+
+          Версия для Windows перед выкладкой проверена антивирусом Microsoft. SHA-256: \`$(sha256sum Pomogayka-Windows.exe | cut -d' ' -f1)\`
           TXT
           gh release create "v1.0.${{ github.run_number }}" --target "$GITHUB_SHA" --latest --title "Помогайка 1.0.${{ github.run_number }}" --notes-file notes.md \
             "Pomogayka-Windows.exe#Для Windows — скачай и открой" "Pomogayka-Android.apk#Для Android — скачай на телефон и открой"

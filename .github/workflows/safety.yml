@@ -1,18 +1,26 @@
-# Осмотр выложенного установщика: антивирус, сеть, что меняет в системе. Запускается словом [безопасность] в описании коммита.
+# Осмотр установщика: антивирус, сеть, что меняет в системе, удаление. Перед каждым выпуском — нового файла (release.yml),
+# а по слову [безопасность] в описании коммита — того, что уже выложен.
 name: Безопасность
 on:
   push:
     branches: [ main, "claude/**" ]
   workflow_dispatch:
+  workflow_call:
+    inputs: { artifact: { type: string, default: '' } }
 permissions: { contents: read }
 jobs:
   windows:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[безопасность]')
+    if: inputs.artifact != '' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[безопасность]')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Взять файл, который собираемся выложить
+        if: inputs.artifact != ''
+        uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.artifact }}" }
       - name: Скачать тот же файл, что и люди
+        if: inputs.artifact == ''
         shell: bash
         run: curl -fsSL -o Pomogayka-Windows.exe "https://github.com/${{ github.repository }}/releases/latest/download/Pomogayka-Windows.exe"
       - shell: pwsh
