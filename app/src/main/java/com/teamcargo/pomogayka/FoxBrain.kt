@@ -477,7 +477,7 @@ class FoxBrain(
     fun watchTogether(on: Boolean) { val now = tick(); att.video(on, now); if (on) company.ask("video", now) }
 
     private fun watchOwner(now: Long) {
-        if (attending != "" || (scene != null && !sceneAuto) || mode != Mode.AUTO || touching || sleeping || tired || nest != null || view.rigBusy || (now - climbAt < 400 && scene == null) || now < avoidUntil || !view.cartoon) return
+        if (attending != "" || (scene != null && !sceneAuto) || mode != Mode.AUTO || touching || sleeping || tired || nest != null || view.rigBusy || (now - climbAt < 400 && scene == null && !company.called(att.mode(now), now)) || now < avoidUntil || !view.cartoon) return
         val m = att.mode(now)
         if (!company.wants(m, now) || !habit(Habit.COMPANY) || MainActivity.yard != null || (ball != null && !ownBall && wantsBall(now)) || queue.any { it === sceneStep }) return
         company.begin(m, now); life?.album?.company(m); if (ownBall) takeBall()

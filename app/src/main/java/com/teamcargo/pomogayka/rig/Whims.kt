@@ -19,6 +19,7 @@ class Company(private val rnd: Random = Random.Default) {
     fun wants(m: String, now: Long) = m != "" && (m == asked && now < askedTill || now >= rest || m != last && now - ended > 6_000)
     private var asked = ""; private var askedTill = 0L
     /** Хозяин позвал сам, кнопкой: отдыхать после прошлого занятия не время. */
+    fun called(m: String, now: Long) = m != "" && m == asked && now < askedTill
     fun ask(m: String, now: Long) { asked = m; askedTill = now + 20_000 }
     fun begin(m: String, now: Long) {
         if (m == asked) { asked = ""; forced = true }
