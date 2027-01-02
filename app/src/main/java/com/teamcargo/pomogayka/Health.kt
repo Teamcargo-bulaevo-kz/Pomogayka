@@ -18,10 +18,14 @@ object Health {
         val prefs = ctx.applicationContext.getSharedPreferences("health", Context.MODE_PRIVATE)
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            try { prefs.edit().putLong("crash_at", System.currentTimeMillis()).putString("crash", e.stackTraceToString().take(1500)).commit() } catch (_: Throwable) {}
+            try { prefs.edit().putLong("crash_at", System.currentTimeMillis()).putString("crash", e.stackTraceToString().take(1500))
+                .putString("crashes", ((prefs.getString("crashes", "") ?: "").split(',').filter { it != "" }.takeLast(4) + System.currentTimeMillis().toString()).joinToString(",")).commit() } catch (_: Throwable) {}
             old?.uncaughtException(t, e)
         }
     }
+
+    /** Падает раз за разом (трижды за десять минут): сам больше не поднимается, ждёт, когда включат. */
+    fun looping(ctx: Context): Boolean = (ctx.getSharedPreferences("health", Context.MODE_PRIVATE).getString("crashes", "") ?: "").split(',').count { System.currentTimeMillis() - (it.toLongOrNull() ?: 0L) < 600_000 } >= 3
 
     private fun time(ms: Long) = SimpleDateFormat("d MMM, HH:mm", Locale("ru")).format(Date(ms))
 

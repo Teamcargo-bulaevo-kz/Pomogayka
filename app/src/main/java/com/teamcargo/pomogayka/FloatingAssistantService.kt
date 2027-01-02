@@ -357,6 +357,7 @@ class FloatingAssistantService : Service() {
     /** Команды с кнопок приложения и из уведомления. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        if (intent == null && bubble == null && Health.looping(this)) { @Suppress("DEPRECATION") stopForeground(true); stopSelf(); return START_NOT_STICKY }
         if (action == TIMER) {
             if (bubble == null || !screenOn || !screenUnlocked || brain?.inBasket == true) timerInShade()      // иначе записку принесёт сам
             if (bubble == null) { @Suppress("DEPRECATION") stopForeground(true); stopSelf(); return START_NOT_STICKY }

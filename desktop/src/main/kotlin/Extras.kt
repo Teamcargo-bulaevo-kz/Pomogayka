@@ -122,30 +122,6 @@ object Battery {
     } catch (_: Throwable) { null }
 }
 
-/**
- * Запуск вместе с Windows: одна строчка в настройках самого пользователя (HKCU\\…\\Run), которую видно и в Диспетчере задач.
- * Появляется, только если включить переключатель; выключил — исчезает.
- */
-object Autostart {
-    private interface Reg : Library {
-        fun RegSetKeyValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString, type: Int, data: com.sun.jna.WString, bytes: Int): Int
-        fun RegDeleteKeyValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString): Int
-        fun RegGetValueW(key: com.sun.jna.Pointer, path: com.sun.jna.WString, name: com.sun.jna.WString, flags: Int, type: com.sun.jna.Pointer?, data: com.sun.jna.Pointer?, bytes: com.sun.jna.ptr.IntByReference): Int
-    }
-    private fun w(s: String) = com.sun.jna.WString(s)
-    private val user = com.sun.jna.Pointer.createConstant(0xFFFFFFFF80000001uL.toLong())      // HKEY_CURRENT_USER
-    private const val PATH = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; private const val NAME = "Pomogayka"
-    private val reg by lazy { if ("windows" in System.getProperty("os.name").lowercase()) try { Native.load("advapi32", Reg::class.java) } catch (_: Throwable) { null } else null }
-    /** Где лежит сама программа; нет — запущена не из установленной, включать нечего. */
-    private val exe: String? get() = System.getProperty("jpackage.app-path")
-    val can get() = exe != null && reg != null
-    var on: Boolean
-        get() = try { reg?.RegGetValueW(user, w(PATH), w(NAME), 2, null, null, com.sun.jna.ptr.IntByReference()) == 0 } catch (_: Throwable) { false }
-        set(v) { try { val e = exe ?: return; val line = "\"$e\""; if (v) reg?.RegSetKeyValueW(user, w(PATH), w(NAME), 1, w(line), (line.length + 1) * 2) else reg?.RegDeleteKeyValueW(user, w(PATH), w(NAME)) } catch (_: Throwable) {} }
-    /** Проверка: включается, выключается и возвращает как было. */
-    fun check(): Boolean { val was = on; on = true; val a = on; on = false; val b = !on; if (was) on = true; println("автозапуск: можно $can, включился $a, выключился $b"); return can && a && b }
-}
-
 /** Кружок наклейки: открыта или ещё нет. */
 class Dot(private val on: Boolean) : Icon {
     override fun getIconWidth() = 18; override fun getIconHeight() = 18
@@ -217,6 +193,9 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
         val root = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); border = BorderFactory.createEmptyBorder(14, 16, 16, 16); background = Color(250, 248, 244) }
         root.add(switch("Питомец на экране", { fox.on }, 34) { fox.power(it) }.apply { font = font.deriveFont(Font.BOLD, 20f) })
         root.add(about("Выключишь — уснёт в корзинке и через 15 секунд пропадёт. Включишь — вылезет."))
+        root.add(left(Chip("Закрыть программу совсем", Color(0xD9432F)).apply { addActionListener { Guard.exit() } }))
+        root.add(about("Закроется сразу. " + (if (Guard.hotkey) "То же самое — Ctrl+Alt+P, правая кнопка по питомцу или ярлык Pomogayka STOP на рабочем столе." else "То же самое — правая кнопка по питомцу.") + " Сам с компьютером не запускается."))
+        Guard.last?.let { root.add(about("В прошлый раз закрылся сам, чтобы не мешать компьютеру: $it. Повторится — напиши разработчику.")) }
 
         root.add(head("Кто живёт на экране"))
         val pets = left(); for ((id, t) in PETS) pets.add(Chip(t).apply { addActionListener { if (fox.pet != id) fox.setPet(id); refresh() }; fresh += { isSelected = fox.pet == id } }); root.add(pets)
@@ -230,8 +209,6 @@ class Settings(private val fox: Fox, private val opt: Options, private val mem: 
         root.add(left(JLabel("Как зовут"), name, button("Готово") { fox.rename(name.text); name.text = opt.name }))
         root.add(pick("Размер", Options.SIZES, { opt.size }) { fox.setSize(it) })
         root.add(left(button("Погладить") { fox.petHim() }, button("Клубок") { if (fox.ball == null) fox.throwBall() else fox.removeBall() }, button("Прикол") { fox.prank() }, button("Полазить") { fox.climb() }))
-
-        if (Autostart.can) { root.add(Box.createVerticalStrut(8)); root.add(switch("Запускаться вместе с компьютером", { Autostart.on }) { Autostart.on = it }); root.add(about("Включишь компьютер — питомец сам вылезет из корзинки.")) }
 
         root.add(head("Как себя ведёт"))
         for (h in Habit.entries) { root.add(switch(h.title.replace("пальцем", "курсором"), { opt.on(h) }) { opt.set(h, it) }); root.add(about(h.about.replace("туда, где ты трогаешь экран", "за мышкой").replace("кнопкам и карточкам", "краям окон"))) }

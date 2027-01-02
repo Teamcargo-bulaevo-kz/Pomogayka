@@ -44,6 +44,8 @@ Compare-Snap $before (Snap) 'после установки'
 $all = Get-ChildItem "$env:LOCALAPPDATA\Pomogayka" -Recurse -Include *.exe,*.dll; $un = @($all | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }); Say "программных файлов: $($all.Count), без подписи: $($un.Count) ($(($un | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
 $pm = "$t\Procmon64.exe"; try { Invoke-WebRequest https://live.sysinternals.com/Procmon64.exe -OutFile $pm -UseBasicParsing; $sig = Get-AuthenticodeSignature $pm; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw 'подпись' } } catch { $pm = $null; Say "Process Monitor не скачался: $_" }
 if ($pm) { Start-Process $pm -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"$t\log.pml"; & $pm /WaitForIdle | Out-Null }
+# след от версии 1.0.14, где запуск вместе с Windows ещё был: программа должна его убрать
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Pomogayka -Value "`"$app`"" -Force
 Start-Process $app; $net = @{}; $kids = @{}; $mem = @(); $wins = Get-Date
 while (((Get-Date) - $wins).TotalSeconds -lt 60) {
   $p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$env:LOCALAPPDATA\Pomogayka\*" }); $ids = $p.ProcessId
@@ -68,6 +70,27 @@ if ($pm) {
     $w.Keys | Sort-Object | Select-Object -First 90 | ForEach-Object { Say "   $_  x$($w[$_])" }
   } else { Say 'журнал Process Monitor не сохранился' } }
 Compare-Snap $before (Snap) 'после работы'
+Check 'не запускается вместе с Windows' ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Pomogayka)
+
+# ---------- легко ли выключить, даже если завис
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Keys { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); }
+'@
+function Pets { @(Get-Process Pomogayka -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }) }
+function Gone($sec) { $t0 = Get-Date; while (((Get-Date) - $t0).TotalSeconds -lt $sec) { if ((Pets).Count -eq 0) { return [math]::Round(((Get-Date) - $t0).TotalSeconds, 1) }; Start-Sleep -Milliseconds 200 }; return -1 }
+function Open-Pet($a) { if ($a) { Start-Process $app -ArgumentList $a } else { Start-Process $app }; Start-Sleep 9 }
+$stop = "$env:LOCALAPPDATA\Pomogayka\Pomogayka STOP.exe"
+$lnk = @(Get-ChildItem "$env:USERPROFILE\Desktop","$env:PUBLIC\Desktop","$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter '*STOP*.lnk' -ErrorAction SilentlyContinue | ForEach-Object FullName)
+Check 'ярлык STOP на рабочем столе и в меню «Пуск»' ((Test-Path $stop) -and $lnk.Count -ge 2) ($lnk -join '; ')
+Check 'приоритет ниже остальных программ' (@(Pets | Where-Object PriorityClass -eq 'BelowNormal').Count -ge 1) ((Pets | ForEach-Object PriorityClass) -join ', ')
+Start-Process $stop; $s = Gone 15; Check 'ярлык STOP закрывает' ($s -ge 0) "через $s с"
+Open-Pet; Check 'снова открывается' ((Pets).Count -gt 0)
+foreach ($k in 0x11,0x12,0x50) { [Keys]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x50,0x12,0x11) { [Keys]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+$s = Gone 10; Check 'Ctrl+Alt+P закрывает' ($s -ge 0) "через $s с"; Pets | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+Open-Pet; Pets | ForEach-Object { [Keys]::NtSuspendProcess($_.Handle) | Out-Null }; Start-Process $stop; $s = Gone 20; Check 'ярлык STOP закрывает намертво зависшего' ($s -ge 0) "через $s с"; Pets | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+Start-Process $app -ArgumentList '--hang'; Start-Sleep 5; Check 'зависнет — ещё работает' ((Pets).Count -gt 0); $s = Gone 45; Check 'завис — закрылся сам' ($s -ge 0) "через $s с"
+Open-Pet
 
 # ---------- удаление
 Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$env:LOCALAPPDATA\Pomogayka\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 3

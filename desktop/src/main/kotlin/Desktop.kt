@@ -693,7 +693,7 @@ class Fox(val opt: Options = Options(PrefStore(prefs)), val mem: Memory = Memory
         m.add(JCheckBoxMenuItem("Видит окна и лазает по ним", ScreenLines.on).apply { addActionListener { ScreenLines.on = isSelected } })
         m.add(JMenuItem(if (sleeping) "Разбудить" else "Уложить спать").apply { addActionListener { if (sleeping) wake() else sleep(true) } })
         m.addSeparator()
-        m.add(JMenuItem("Выход").apply { addActionListener { System.exit(0) } })
+        m.add(JMenuItem(if (Guard.hotkey) "Закрыть совсем (Ctrl+Alt+P)" else "Закрыть совсем").apply { addActionListener { Guard.exit() } })
         m.show(e.component, e.x, e.y)
     }
 
@@ -1004,8 +1004,11 @@ fun blinkTest(fox: Fox) = Thread {
 }.start()
 
 /** Значок программы для Windows (.ico с картинкой PNG внутри). */
-fun icon(out: String) {
-    val b = java.io.ByteArrayOutputStream(); ImageIO.write(renderFox(DrawnFox().apply { sit = 1f; heading = 75f; expression = "happy"; repeat(60) { update(0.03f) } }, 256), "png", b); val png = b.toByteArray()
+fun icon(out: String, stop: Boolean = false) {
+    val b = java.io.ByteArrayOutputStream(); val im = renderFox(DrawnFox().apply { sit = 1f; heading = 75f; expression = if (stop) "sleepy" else "happy"; repeat(60) { update(0.03f) } }, 256)
+    if (stop) { val g = im.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.color = Color.WHITE; g.fillOval(122, 122, 134, 134); g.color = Color(0xD9432F); g.fillOval(130, 130, 118, 118)
+        g.color = Color.WHITE; g.stroke = BasicStroke(13f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.drawArc(161, 163, 56, 56, 125, 290); g.drawLine(189, 152, 189, 186); g.dispose() }
+    ImageIO.write(im, "png", b); val png = b.toByteArray()
     val h = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN); h.putShort(0).putShort(1).putShort(1).put(0).put(0).put(0).put(0).putShort(1).putShort(32).putInt(png.size).putInt(22)
     java.io.File(out).writeBytes(h.array() + png)
 }
@@ -1037,7 +1040,8 @@ fun selfTest(out: String) {
 }
 
 fun main(args: Array<String>) {
-    if (args.firstOrNull() == "--icon") { icon(args[1]); return }
+    if (args.firstOrNull() == "--stop") { Guard.stopOther(); return }
+    if (args.firstOrNull() == "--icon") { icon(args[1], "stop" in args); return }
     if (args.firstOrNull() == "--selftest") { selfTest(args.getOrElse(1) { "selftest.png" }); return }
     // Windows: окошки маленькие и прозрачные, видеокарта только мешает — каждый кадр пришлось бы забирать из неё обратно.
     // Остальным нужен OpenGL: без него на Linux полупрозрачные места (тень, края) выходят слишком светлыми.
@@ -1045,13 +1049,13 @@ fun main(args: Array<String>) {
     for ((k, v) in if (win) listOf("sun.java2d.opengl" to "false", "sun.java2d.d3d" to "false") else listOf("sun.java2d.opengl" to "true")) if (System.getProperty(k) == null) System.setProperty(k, v)
     LOG = "--log" in args
     if ("--watch" in args) { watchTest(); return }
-    if ("--autostart-check" in args) System.exit(if (Autostart.check()) 0 else 1)
     if ("--pace" in args) { paceTest(); System.exit(0) }
     args.indexOf("--life").takeIf { it >= 0 }?.let { i -> lifeTest(args[i + 1].toFloat(), args.getOrElse(i + 2) { "all" }, args.getOrElse(i + 3) { "" }); return }
     // запустили второй раз — просто зовём того, кто уже есть
-    val door = if ("--new" in args) null else try { java.net.ServerSocket(47613, 4, java.net.InetAddress.getLoopbackAddress()) } catch (_: Exception) {
-        try { java.net.Socket(java.net.InetAddress.getLoopbackAddress(), 47613).close(); println("уже запущен — позвал"); return } catch (_: Exception) { null }
+    val door = if ("--new" in args) null else try { java.net.ServerSocket(Guard.PORT, 4, java.net.InetAddress.getLoopbackAddress()) } catch (_: Exception) {
+        try { java.net.Socket(java.net.InetAddress.getLoopbackAddress(), Guard.PORT).close(); println("уже запущен — позвал"); return } catch (_: Exception) { null }
     }
+    Guard.start()
     SwingUtilities.invokeLater {
         // --on all или --on f_care,f_games: дополнения только на этот запуск, настройки не трогаются
         val temp = args.indexOf("--on").takeIf { it >= 0 }?.let { i -> HashMap<String, String>().also { m -> Feature.entries.filter { args[i + 1] == "all" || it.key in args[i + 1].split(',') }.forEach { f -> m[f.key] = "1" } } }
@@ -1062,7 +1066,8 @@ fun main(args: Array<String>) {
         if ("--hear" in args) fox.hearing = args[args.indexOf("--hear") + 1]
         args.indexOf("--play").takeIf { it >= 0 }?.let { i -> val list = args[i + 1].split(','); var k = 0; Timer(1500) { if (!fox.playing && k < list.size) { if (fox.play(Need(list[k], "water", "Попей водички 💧"))) k++ } }.apply { initialDelay = 9_500; start() } }
         if (LOG) println("ввод виден: ${fox.watches}")
-        if (door != null) Thread { while (true) try { door.accept().close(); SwingUtilities.invokeLater { if (fox.away) fox.call() } } catch (_: Exception) { break } }.apply { isDaemon = true; start() }
+        if (door != null) Guard.listen(door) { SwingUtilities.invokeLater { if (fox.away) fox.call() } }
+        if ("--hang" in args) Timer(6_000) { println("нарочно завис"); while (true) Thread.sleep(1_000) }.start()      // проверка предохранителя
         args.indexOf("--demo").takeIf { it >= 0 }?.let { fox.demo = args[it + 1] }
         if ("--basket" in args) { Timer(9000) { fox.toBasket() }.apply { isRepeats = false; start() }; Timer(30_000) { fox.call() }.apply { isRepeats = false; start() } }
         if ("--climb" in args) Timer(3000) { fox.climb() }.apply { isRepeats = false; start() }   // сразу полазить — удобно проверять
@@ -1082,7 +1087,7 @@ fun main(args: Array<String>) {
             menu.add(MenuItem("Убрать клубок").apply { addActionListener { SwingUtilities.invokeLater { fox.removeBall() } } })
             menu.add(MenuItem("Прикол").apply { addActionListener { SwingUtilities.invokeLater { fox.prank() } } })
             menu.add(MenuItem("Полазить").apply { addActionListener { SwingUtilities.invokeLater { fox.climb() } } })
-            menu.add(MenuItem("Выход").apply { addActionListener { System.exit(0) } })
+            menu.add(MenuItem("Закрыть совсем").apply { addActionListener { Guard.exit() } })
             val tray = TrayIcon(icon, "Помогайка", menu).apply { isImageAutoSize = true; addActionListener { fox.call() } }
             tray.addMouseListener(object : MouseAdapter() { override fun mouseClicked(e: MouseEvent) { if (e.button == MouseEvent.BUTTON1 && fox.away) fox.call() } })
             SystemTray.getSystemTray().add(tray)
@@ -1093,7 +1098,7 @@ fun main(args: Array<String>) {
         else fox.onAway = { if ("--basket" !in args && "--keep" !in args && !settings.visible) System.exit(0) }; settings.onClose = { if (fox.away && !SystemTray.isSupported()) System.exit(0) }
         FineClock.start(); var last = System.nanoTime()
         Timer(16) {
-            val now = System.nanoTime()
+            Guard.beat(); val now = System.nanoTime()
             val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f); last = now
             fox.update(dt); FineClock.on = fox.on && !fox.asleep
             if (LOG && now / 500_000_000L != (now - (dt * 1e9f).toLong()) / 500_000_000L) println(fox.where())

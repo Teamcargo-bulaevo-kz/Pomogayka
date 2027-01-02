@@ -24,6 +24,12 @@ jobs:
         with:
           name: Pomogayka-Android
           path: app/build/outputs/apk/release/app-release.apk
+      - name: Работает ли постоянная подпись (с одноразовым ключом)
+        run: |
+          keytool -genkeypair -keystore t.p12 -storetype PKCS12 -alias pomogayka -keyalg RSA -keysize 2048 -validity 30 -storepass testtest -dname "CN=PomogaykaTest"
+          export ANDROID_KEY="testtest:$(base64 -w0 t.p12)" APP_BUILD=999; gradle assembleRelease
+          T=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1); $T/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | tee /dev/stderr | grep -q CN=PomogaykaTest
+          $T/aapt2 dump badging app/build/outputs/apk/release/app-release.apk | head -1 | tee /dev/stderr | grep -q "versionCode='999' versionName='1.0.999'"
   play:
     needs: build
     runs-on: ubuntu-latest

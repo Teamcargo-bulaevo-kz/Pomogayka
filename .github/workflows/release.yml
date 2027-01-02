@@ -15,7 +15,8 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - run: gradle assembleRelease && cp app/build/outputs/apk/release/app-release.apk Pomogayka-Android.apk
+      - env: { ANDROID_KEY: "${{ secrets.ANDROID_KEY }}", APP_BUILD: "${{ github.run_number }}" }
+        run: gradle assembleRelease && cp app/build/outputs/apk/release/app-release.apk Pomogayka-Android.apk
       - uses: actions/upload-artifact@v4
         with: { name: release-android, path: Pomogayka-Android.apk }
   windows:
@@ -32,8 +33,11 @@ jobs:
         run: |
           gradle -p desktop jar
           java -jar desktop/build/libs/Pomogayka.jar --icon fox.ico
+          java -jar desktop/build/libs/Pomogayka.jar --icon stop.ico stop
+          printf 'arguments=--stop\nicon=stop.ico\nwin-shortcut=true\nwin-menu=true\n' > stop.properties
           jpackage --type exe --name Pomogayka --app-version 1.0.${{ github.run_number }} --vendor Pomogayka --icon fox.ico \
             --input desktop/build/libs --main-jar Pomogayka.jar --dest out \
+            --java-options -Xmx256m --java-options -XX:+ExitOnOutOfMemoryError --add-launcher "Pomogayka STOP=stop.properties" \
             --win-per-user-install --win-menu --win-shortcut --win-upgrade-uuid 6f1a2c0e-5b1d-4a57-9c3e-7d2f0b9a41c6
           mv out/*.exe Pomogayka-Windows.exe
       - name: Установить и запустить, как это сделает человек
@@ -71,11 +75,10 @@ jobs:
 
           ## Что нового
 
-          - Питомца можно **бросить**: возьми на руки и отпусти на взмахе — полетит, отскочит от края и встанет на лапы.
-          - Можно дать ему **имя** и выбрать **размер**.
-          - **Альбом открытий**: 16 наклеек за ваши совместные игры.
-          - На компьютере — запуск вместе с Windows (выключен, пока не включишь).
-          - «Кино вместе» срабатывает, даже если он лазает по экрану.
+          - **Закрыть на компьютере стало легко:** ярлык «Pomogayka STOP» на рабочем столе, **Ctrl+Alt+P**, красная кнопка в настройках или правая кнопка по питомцу. Ярлык и клавиши действуют, даже если он завис.
+          - **Предохранитель:** завис, занял много памяти или нагрузил процессор — закроется сам.
+          - **Запуска вместе с Windows больше нет:** питомец появляется, только когда его откроешь.
+          - Питомца можно бросать, дать ему имя, выбрать размер и собирать наклейки в альбом.
 
           Версия для Windows перед выкладкой проверена антивирусом Microsoft. SHA-256: \`$(sha256sum Pomogayka-Windows.exe | cut -d' ' -f1)\`
           TXT
